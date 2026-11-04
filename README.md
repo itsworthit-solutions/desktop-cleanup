@@ -15,6 +15,7 @@ you are welcome to [buy me a coffee](https://buymeacoffee.com/andrewjoji).
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Quick start](#quick-start)
 - [Let Claude set it up for you](#let-claude-set-it-up-for-you)
 - [Connect Claude](#connect-claude)
@@ -26,6 +27,42 @@ you are welcome to [buy me a coffee](https://buymeacoffee.com/andrewjoji).
 - [Limitations](#limitations)
 - [Support and maintenance](#support-and-maintenance)
 - [License](#license)
+
+## Screenshots
+
+**Findings with Claude's review.** One scan, then Ask Claude. The summary leads with the biggest wins, every finding
+gets a verdict pill, and the red button appears only once Claude has no open questions.
+
+![Findings tab with the Claude review card](docs/findings-claude.png)
+
+**Verdicts on each row.** Green "Claude: safe to recycle" pills, a "partly done" badge where locked files were skipped,
+and a hand icon on items that need a manual step. The filter box narrows the list.
+
+![Findings rows with verdict pills](docs/findings-rows.png)
+
+**Recycle with live progress.** Confirm first, then a progress bar with the file count, bytes freed, the current file,
+a status per item, and a Stop button.
+
+| Confirm | Progress | Result |
+|---|---|---|
+| ![Confirm dialog](docs/recycle-confirm.png) | ![Progress dialog](docs/recycle-progress.png) | ![Result dialog](docs/recycle-result.png) |
+
+**Manual steps.** Things the app will not do by itself get their own card with buttons: open the browser's
+Delete browsing data page, recycle a cache once the browser is closed, empty the Recycle Bin, turn hibernation off
+through the Windows admin prompt.
+
+![Manual steps tab](docs/manual-steps.png)
+
+**Folders and History.** A size tree of the user folder with growth since the previous scan, and a log of every scan
+and every recycle attempt with its result code.
+
+| Folders | History |
+|---|---|
+| ![Folders tab](docs/folders.png) | ![History tab](docs/history.png) |
+
+**Setup.** Pick the Claude connection, test it, and set the scan folders. Opens by itself on the first run.
+
+![Setup tab](docs/setup.png)
 
 ## Quick start
 
