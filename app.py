@@ -29,6 +29,7 @@ SNAPS = os.path.join(DATA, "snapshots")
 RULES = os.path.join(DATA, "rules.json")
 CONFIG = os.path.join(DATA, "config.json")
 UNDO = os.path.join(DATA, "undo.jsonl")
+CLAUDE_LAST = os.path.join(DATA, "claude_last.json")
 PORT = int(os.environ.get("CLEANUP_PORT", "8766"))
 os.makedirs(SNAPS, exist_ok=True)
 
@@ -38,7 +39,7 @@ STATE = {
     "progress": "",
     "scan": None,          # last scan result (dict)
     "previous": None,      # previous snapshot (dict) for growth diff
-    "claude": {"busy": False, "last": None, "error": None},
+    "claude": {"busy": False, "last": None, "error": None, "explain": {}, "explain_busy": set()},
 }
 
 
@@ -76,6 +77,10 @@ def load_latest_snapshots():
         STATE["scan"] = jload(files[-1], None)
     if len(files) > 1:
         STATE["previous"] = jload(files[-2], None)
+    saved = jload(CLAUDE_LAST, None)
+    if saved:
+        STATE["claude"]["last"] = saved.get("last")
+        STATE["claude"]["explain"] = saved.get("explain") or {}
 
 
 # ---------------------------------------------------------------- recycle
@@ -263,8 +268,9 @@ def ask_claude(question: str, findings: list[dict], answers: list[dict] | None =
         prompt = "\n\n".join(parts)
         cmd = [exe, "-p", "--output-format", "json", "--system-prompt", CLAUDE_SYSTEM]
     try:
-        p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                           timeout=300, cwd=DATA)
+        with CLI_LOCK:
+            p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                               timeout=300, cwd=DATA)
     except subprocess.TimeoutExpired:
         return {"error": "Claude did not answer within 5 minutes."}
     except OSError as e:
@@ -297,11 +303,60 @@ def ask_claude(question: str, findings: list[dict], answers: list[dict] | None =
             "session_id": session_id, "when": dt.datetime.now().isoformat(timespec="seconds")}
 
 
+CLI_LOCK = threading.Lock()
+
+
+def explain_question(qid: str, text: str, applies_to: list[str], findings: list[dict], resume: str | None) -> dict:
+    """Ask Claude for background on the files behind one question. Does not change verdicts."""
+    exe = find_claude()
+    if not exe:
+        return {"error": "Claude CLI not found."}
+    by_id = {f["id"]: f for f in findings}
+    items = [by_id[i] for i in applies_to if i in by_id]
+    listing = "\n".join(f"- {f['path']} ({scanner.fmt_bytes(f['bytes'])}) [{f['category']}] {f['reason']}" for f in items[:40])
+    ask = ("The user wants background before answering this question: \"" + text + "\"\n"
+           "Files involved:\n" + listing + "\n\n"
+           "Explain in plain Markdown, max 10 short lines: what these files are, what created them, which apps use them, "
+           "what happens if they are recycled, and how to tell whether they are still needed. "
+           "Do not return JSON, do not change your verdicts, do not run tools.")
+    cmd = [exe, "-p", "--output-format", "json"] + (["--resume", resume] if resume else ["--system-prompt", "You are a helpful Windows storage expert."])
+    try:
+        with CLI_LOCK:
+            p = subprocess.run(cmd, input=ask, capture_output=True, text=True, encoding="utf-8", timeout=180, cwd=DATA)
+    except subprocess.TimeoutExpired:
+        return {"error": "Claude did not answer within 3 minutes."}
+    except OSError as e:
+        return {"error": f"Could not start the Claude CLI: {e}"}
+    try:
+        j = json.loads(p.stdout.strip())
+        txt = j.get("result", "")
+        if j.get("is_error"):
+            return {"error": txt or "Claude returned an error."}
+    except ValueError:
+        txt = p.stdout.strip() or p.stderr.strip() or "No answer."
+    return {"text": txt, "when": dt.datetime.now().isoformat(timespec="seconds")}
+
+
+def explain_thread(qid: str, text: str, applies_to: list[str]):
+    try:
+        scan = STATE["scan"] or {}
+        last = STATE["claude"].get("last") or {}
+        res = explain_question(qid, text, applies_to, scan.get("findings", []), last.get("session_id"))
+        if res.get("error") and last.get("session_id"):
+            res = explain_question(qid, text, applies_to, scan.get("findings", []), None)
+        STATE["claude"]["explain"][qid] = res
+        jsave(CLAUDE_LAST, {"last": STATE["claude"].get("last"), "explain": STATE["claude"]["explain"]})
+    finally:
+        STATE["claude"]["explain_busy"].discard(qid)
+
+
 def claude_thread(question: str, answers: list[dict] | None, save_notes: bool):
     try:
         scan = STATE["scan"] or {}
         last = STATE["claude"].get("last") or {}
         resume = last.get("session_id") if answers else None
+        if not answers:
+            STATE["claude"]["explain"] = {}
         if answers and save_notes:
             notes = load_context()
             for a in answers:
@@ -314,6 +369,8 @@ def claude_thread(question: str, answers: list[dict] | None, save_notes: bool):
             res = ask_claude(question, scan.get("findings", []), answers, None)   # session expired: start over
         STATE["claude"]["last"] = res
         STATE["claude"]["error"] = res.get("error")
+        if not res.get("error"):
+            jsave(CLAUDE_LAST, {"last": res, "explain": STATE["claude"]["explain"]})
         if STATE["scan"] and res.get("verdicts"):
             for f in STATE["scan"]["findings"]:
                 v = res["verdicts"].get(f["id"])
@@ -373,6 +430,7 @@ class H(BaseHTTPRequestHandler):
                 "space": scanner.drive_space(), "has_scan": STATE["scan"] is not None,
                 "scan_when": (STATE["scan"] or {}).get("when"),
                 "claude_exe": find_claude(),
+                "explain_busy": sorted(STATE["claude"]["explain_busy"]),
             })
         elif u.path == "/api/scan":
             scan = STATE["scan"]
@@ -402,7 +460,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/config":
             self._json(load_config())
         elif u.path == "/api/claude":
-            self._json(STATE["claude"])
+            c = dict(STATE["claude"])
+            c["explain_busy"] = sorted(c["explain_busy"])
+            self._json(c)
         elif u.path == "/api/context":
             self._json({"notes": load_context()})
         else:
@@ -463,6 +523,17 @@ class H(BaseHTTPRequestHandler):
             STATE["claude"]["error"] = None
             answers = [a for a in (b.get("answers") or []) if isinstance(a, dict)]
             threading.Thread(target=claude_thread, args=(b.get("question", ""), answers, bool(b.get("save_notes", True))), daemon=True).start()
+            self._json({"ok": True})
+        elif u.path == "/api/explain":
+            qid, text = str(b.get("qid", "")), str(b.get("text", ""))
+            if not qid or not text:
+                self._json({"ok": False, "error": "missing question"})
+                return
+            if qid in STATE["claude"]["explain_busy"]:
+                self._json({"ok": True, "already": True})
+                return
+            STATE["claude"]["explain_busy"].add(qid)
+            threading.Thread(target=explain_thread, args=(qid, text, [str(a) for a in b.get("applies_to", [])]), daemon=True).start()
             self._json({"ok": True})
         elif u.path == "/api/context":
             notes = b.get("notes")

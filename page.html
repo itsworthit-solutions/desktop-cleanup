@@ -86,6 +86,12 @@ code{font-size:.85em;background:var(--soft);border-radius:4px;padding:1px 5px}
 .verd{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .verd span{font-size:.8rem;border-radius:99px;padding:2px 10px;background:var(--soft);color:var(--mute)}
 .verd b{color:var(--ink)}
+.spin{display:none;width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite;flex:none}
+.spin.on{display:inline-block}
+.q .more{margin-top:8px;display:flex;gap:8px;align-items:center}
+.q .exp{margin-top:8px;border-left:3px solid var(--acc);padding:4px 10px;font-size:.88rem}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none;border-top-color:var(--line)}}
 .cathead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .cathead h2{margin:0}
 .cathead .tot{color:var(--mute);font-size:.85rem}
@@ -160,8 +166,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Claude review</h2><span class="small" id="claudecli"></span></div>
     <div class="small" style="margin-top:4px">Sends the findings to Claude Code on your own account (plan usage, not API credits). Claude only recommends; nothing is deleted by it. Verdicts show on each finding. When Claude needs context it asks below, and your answers are remembered for the next audit.</div>
     <textarea id="q" placeholder="Optional: anything Claude should know, e.g. 'The Vlog Footage folder is my working copy for editing.'" style="margin-top:10px;min-height:56px"></textarea>
-    <div class="actions"><button class="primary" id="btnask" onclick="askClaude()">Ask Claude</button><span class="small" id="claudemsg"></span></div>
-    <div class="barrow" id="claudebar" style="display:none"><div class="bar ind"><i></i></div><span class="small">Claude is reading the audit…</span></div>
+    <div class="actions"><button class="primary" id="btnask" onclick="askClaude()">Ask Claude</button><span class="spin" id="askspin"></span><span class="small" id="claudemsg"></span></div>
     <div id="claudeout" style="display:none">
       <div class="verd" id="verdsum"></div>
       <div class="md" id="claudesum" style="margin-top:10px"></div>
@@ -169,7 +174,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
       <div class="qs" id="qs" style="display:none">
         <div style="font-weight:600">Claude needs a bit more context</div>
         <div id="qlist"></div>
-        <div class="actions"><button class="primary" onclick="sendAnswers()">Send answers</button><label class="chk"><input type="checkbox" id="savenotes" checked> Remember these answers for future audits</label></div>
+        <div class="actions"><button class="primary" id="btnsend" onclick="sendAnswers()">Send answers</button><span class="spin" id="sendspin"></span><label class="chk"><input type="checkbox" id="savenotes" checked> Remember these answers for future audits</label></div>
       </div>
       <details style="margin-top:10px"><summary class="small">Raw reply</summary><pre id="clauderaw"></pre></details>
     </div>
@@ -249,17 +254,30 @@ $('#filters').addEventListener('click', e => { const c = e.target.closest('.chip
 async function poll(){
   const s = await api('/api/status');
   const st = $('#status'), tx = $('#statustxt');
-  if (s.scanning){ st.className = 'spill active'; tx.textContent = 'Scanning'; $('#scanbar').style.display = ''; $('#scanprog').textContent = s.progress || ''; $('#btnscan').disabled = true; }
-  else if (s.claude_busy){ st.className = 'spill active'; tx.textContent = 'Claude thinking'; $('#scanbar').style.display = 'none'; $('#btnscan').disabled = false; }
-  else { st.className = 'spill ok'; tx.textContent = 'Idle'; $('#scanbar').style.display = 'none'; $('#btnscan').disabled = false; }
-  $('#claudebar').style.display = s.claude_busy ? '' : 'none'; $('#btnask').disabled = !!s.claude_busy;
+  const explaining = (s.explain_busy || []).length > 0;
+  if (s.scanning){ st.className = 'spill active'; tx.textContent = 'Scanning'; $('#scanbar').style.display = ''; $('#scanprog').textContent = s.progress || ''; }
+  else if (s.claude_busy){ st.className = 'spill active'; tx.textContent = 'Claude thinking'; $('#scanbar').style.display = 'none'; }
+  else if (explaining){ st.className = 'spill active'; tx.textContent = 'Claude explaining'; $('#scanbar').style.display = 'none'; }
+  else { st.className = 'spill ok'; tx.textContent = 'Idle'; $('#scanbar').style.display = 'none'; }
+  setBusy(s.scanning, !!s.claude_busy, s.explain_busy || []);
+  if (explaining && !pollT) startPolling();
+  if (!explaining && EXPL_WAIT.size){ EXPL_WAIT.clear(); await loadClaude(); }
   $('#metafree').textContent = 'Free on C: ' + fmt(s.space.free) + ' of ' + fmt(s.space.total);
   $('#stfree').textContent = fmt(s.space.free);
-  if (!s.scanning && !s.claude_busy && pollT){ clearInterval(pollT); pollT = null; $('#scanmsg').textContent = 'Scan complete.'; await loadScan(); await loadClaude(); }
+  if (!s.scanning && !s.claude_busy && !explaining && pollT){ clearInterval(pollT); pollT = null; if (WAS_SCANNING){ WAS_SCANNING = false; $('#scanmsg').textContent = 'Scan complete.'; } await loadScan(); await loadClaude(); }
+  if (s.scanning) WAS_SCANNING = true;
   if (s.claude_exe !== CLI){ CLI = s.claude_exe; $('#claudecli').innerHTML = CLI ? '<span class="msg ok">CLI ready</span>' : '<span class="msg bad">Claude Code CLI not found</span>'; $('#claudecli').title = CLI || 'Install Claude Code from claude.com/claude-code, or set claude_path in the config file.'; }
   return s;
 }
 function startPolling(){ if (!pollT) pollT = setInterval(poll, 1500); }
+let WAS_SCANNING = false, EXPL_WAIT = new Set();
+function setBusy(scanning, claude, explainIds){
+  const any = scanning || claude;
+  $('#btnscan').disabled = any; $('#btnask').disabled = any; const bs = $('#btnsend'); if (bs) bs.disabled = any;
+  $('#askspin').classList.toggle('on', claude && !SENDING); $('#sendspin').classList.toggle('on', claude && SENDING);
+  document.querySelectorAll('.q').forEach(q => { const on = explainIds.includes(q.dataset.q); const sp = q.querySelector('.spin'); if (sp) sp.classList.toggle('on', on); const b = q.querySelector('.more button'); if (b) b.disabled = on || any; });
+}
+let SENDING = false;
 
 // ---------- scan
 async function startScan(){ const r = await api('/api/scan', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); if (!r.ok){ $('#scanmsg').textContent = r.error; return; } $('#scanmsg').textContent = 'Scanning. This takes a few minutes on a big drive.'; startPolling(); poll(); }
@@ -413,12 +431,21 @@ function md(src){
 
 // ---------- claude
 let QA = {};   // question id -> {text, answer}
-async function askClaude(){ const r = await api('/api/claude', {question: $('#q').value}); $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ QA = {}; startPolling(); poll(); } }
+async function askClaude(){ SENDING = false; setBusy(false, true, []); const r = await api('/api/claude', {question: $('#q').value}); $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ QA = {}; EXPL = {}; startPolling(); poll(); } else setBusy(false, false, []); }
 async function sendAnswers(){
   const answers = Object.values(QA).filter(a => a.answer);
   if (!answers.length){ $('#claudemsg').textContent = 'Pick an answer first.'; return; }
+  SENDING = true; setBusy(false, true, []);
   const r = await api('/api/claude', {question: $('#q').value, answers, save_notes: $('#savenotes').checked});
-  $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ QA = {}; startPolling(); poll(); loadNotes(); }
+  $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ QA = {}; startPolling(); poll(); loadNotes(); } else setBusy(false, false, []);
+}
+let EXPL = {};   // question id -> explanation text
+async function tellMore(qid){
+  const q = (LASTQ || []).find(x => x.id === qid); if (!q) return;
+  EXPL_WAIT.add(qid); setBusy(false, false, [qid]);
+  const r = await api('/api/explain', {qid, text: q.text, applies_to: q.applies_to || []});
+  if (!r.ok){ $('#claudemsg').textContent = r.error; EXPL_WAIT.delete(qid); return; }
+  startPolling(); poll();
 }
 function pick(qid, text, value, free){
   QA[qid] = {text, answer: value};
@@ -438,15 +465,20 @@ async function loadClaude(){
   const delIds = SCAN ? SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled) : [];
   const delBytes = delIds.reduce((a, f) => a + f.bytes, 0);
   $('#claudeacts').innerHTML = delIds.length ? `<button class="small" onclick="selClaude()">Select everything Claude says delete (${delIds.length} · ${fmt(delBytes)})</button><button class="small" onclick="FILTER='claude';document.querySelectorAll('#filters .chip').forEach(x=>x.classList.toggle('on',x.dataset.f==='claude'));render()">Show them</button>` : '';
-  const qs = l.questions || [];
+  const qs = l.questions || []; LASTQ = qs;
+  EXPL = Object.fromEntries(Object.entries(c.explain || {}).map(([k, v]) => [k, v.text || ('Error: ' + v.error)]));
   $('#qs').style.display = qs.length ? '' : 'none';
   $('#qlist').innerHTML = qs.map(q => {
     const names = (q.applies_to || []).map(id => (SCAN && SCAN.findings.find(f => f.id === id) || {}).name).filter(Boolean);
+    const cur = QA[q.id] ? QA[q.id].answer : null, isOpt = cur && (q.options || []).includes(cur);
     return `<div class="q" data-q="${esc(q.id)}"><div class="qt">${esc(q.text)}</div>${names.length ? `<div class="qa">About: ${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ' and ' + (names.length - 6) + ' more' : ''}</div>` : ''}
-      <div class="opts">${(q.options || []).map(o => `<span class="opt" data-v="${esc(o)}" onclick="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, '${esc(o).replace(/'/g, "\\'")}', false)">${esc(o)}</span>`).join('')}
-      <input type="text" placeholder="Other…" oninput="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, this.value, true)"></div></div>`;
+      <div class="opts">${(q.options || []).map(o => `<span class="opt ${isOpt && cur === o ? 'on' : ''}" data-v="${esc(o)}" onclick="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, '${esc(o).replace(/'/g, "\\'")}', false)">${esc(o)}</span>`).join('')}
+      <input type="text" placeholder="Other…" value="${cur && !isOpt ? esc(cur) : ''}" oninput="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, this.value, true)"></div>
+      ${EXPL[q.id] ? `<div class="exp md">${md(EXPL[q.id])}</div>` : `<div class="more"><button class="small" onclick="tellMore('${esc(q.id)}')">Tell me more about these files</button><span class="spin"></span></div>`}</div>`;
   }).join('');
+  const st = await api('/api/status'); setBusy(st.scanning, !!st.claude_busy, st.explain_busy || []);
 }
+let LASTQ = [];
 function selClaude(){ SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled).forEach(f => SEL.add(f.id)); render(); }
 
 // ---------- context notes
