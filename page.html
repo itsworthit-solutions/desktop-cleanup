@@ -56,6 +56,8 @@ code{font-size:.85em;background:var(--soft);border-radius:4px;padding:1px 5px}
 .rowhead{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer}
 .rowhead:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .rowhead input{width:18px;height:18px;margin:0;flex:none;accent-color:var(--acc)}
+.rowhead .nobox{width:18px;height:18px;flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:.8rem;color:var(--mute);cursor:help}
+.badge.manual{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
 .rt{flex:1;min-width:0}
 .rtt{display:flex;gap:8px;align-items:center;min-width:0}
 .rn{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -326,13 +328,15 @@ function render(){
 }
 function row(f){
   const open = OPEN.has(f.id), can = f.action === 'recycle' && !f.recycled;
-  const VL = {delete: 'Claude: safe to recycle', keep: 'Claude: keep', ask: 'Claude: needs your answer'};
+  const manual = f.action === 'command';
+  const VL = {delete: manual ? 'Claude: safe to clear' : 'Claude: safe to recycle', keep: 'Claude: keep', ask: 'Claude: needs your answer'};
   const cl = f.claude ? `<span class="pill ${esc(f.claude.verdict)}" title="${esc(f.claude.reason)}">${VL[f.claude.verdict] || 'Claude: ' + esc(f.claude.verdict)}</span>` : '';
-  const badge = f.recycled ? '<span class="badge">recycled</span>' : f.action === 'command' ? '<span class="badge">command</span>' : `<span class="badge ${f.confidence}">${f.confidence === 'keep' ? 'info' : f.confidence}</span>`;
-  const sub = f.kind === 'glob' ? 'LRV + THM files inside ' + f.path : f.kind === 'list' ? f.files.length + ' files in ' + f.path : f.path;
+  const badge = f.recycled ? '<span class="badge">recycled</span>' : manual ? '<span class="badge manual" title="The app cannot do this one. Expand the row for the instruction.">manual step</span>' : f.action === 'none' ? '<span class="badge keep">info only</span>' : `<span class="badge ${f.confidence}">${f.confidence === 'keep' ? 'info' : f.confidence}</span>`;
+  const sub = manual ? '✋ ' + (f.command || 'Do this yourself') : f.kind === 'glob' ? 'LRV + THM files inside ' + f.path : f.kind === 'list' ? f.files.length + ' files in ' + f.path : f.path;
+  const box = can ? `<input type="checkbox" ${SEL.has(f.id) ? 'checked' : ''} onclick="event.stopPropagation(); selOne('${f.id}', this.checked)">` : `<span class="nobox" title="${manual ? 'Manual step: the app cannot tick this. See the instruction.' : f.recycled ? 'Already recycled' : 'Information only'}">${manual ? '✋' : '–'}</span>`;
   return `<div class="item ${f.recycled ? 'recycled' : ''}" id="${f.id}">
     <div class="rowhead" onclick="toggle('${f.id}', event)">
-      <input type="checkbox" ${can ? '' : 'disabled'} ${SEL.has(f.id) ? 'checked' : ''} onclick="event.stopPropagation(); selOne('${f.id}', this.checked)">
+      ${box}
       <div class="rt"><div class="rtt"><span class="rn">${esc(f.name)}</span>${badge}${cl}${f.rule ? '<span class="badge" title="rule">rule</span>' : ''}</div><div class="rs" title="${esc(f.path)}">${esc(sub)}</div></div>
       <span class="rsz">${fmt(f.bytes)}</span><span class="chev ${open ? 'up' : ''}">${CHEV}</span></div>
     ${open ? body(f) : ''}</div>`;
@@ -464,8 +468,12 @@ async function loadClaude(){
   $('#claudemsg').textContent = 'Answered ' + (l.when || '').replace('T',' ');
   const delIds = SCAN ? SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled) : [];
   const delBytes = delIds.reduce((a, f) => a + f.bytes, 0);
-  $('#claudeacts').innerHTML = delIds.length ? `<button class="small" onclick="selClaude()">Select everything Claude says delete (${delIds.length} · ${fmt(delBytes)})</button><button class="small" onclick="FILTER='claude';document.querySelectorAll('#filters .chip').forEach(x=>x.classList.toggle('on',x.dataset.f==='claude'));render()">Show them</button>` : '';
   const qs = l.questions || []; LASTQ = qs;
+  const manual = SCAN ? SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'command').length : 0;
+  const show = `<button class="small" onclick="FILTER='claude';document.querySelectorAll('#filters .chip').forEach(x=>x.classList.toggle('on',x.dataset.f==='claude'));render()">Show the list</button>`;
+  if (!delIds.length) $('#claudeacts').innerHTML = '';
+  else if (qs.length) $('#claudeacts').innerHTML = `<button class="small" onclick="selClaude()">Tick Claude's safe items (${delIds.length} · ${fmt(delBytes)})</button>${show}<span class="small">Answer the questions below to get the final recycle button.</span>`;
+  else $('#claudeacts').innerHTML = `<button class="dangerfill" onclick="selClaude(); confirmRecycle()">Recycle everything Claude marked safe (${delIds.length} · ${fmt(delBytes)})</button>${show}${manual ? `<span class="small">${manual} more item${manual > 1 ? 's are' : ' is'} a manual step (browser cache, system file). They show a "manual" tag with the instruction.</span>` : ''}`;
   EXPL = Object.fromEntries(Object.entries(c.explain || {}).map(([k, v]) => [k, v.text || ('Error: ' + v.error)]));
   $('#qs').style.display = qs.length ? '' : 'none';
   $('#qlist').innerHTML = qs.map(q => {
