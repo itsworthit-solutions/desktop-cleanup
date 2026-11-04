@@ -40,6 +40,8 @@ STATE = {
     "scan": None,          # last scan result (dict)
     "previous": None,      # previous snapshot (dict) for growth diff
     "claude": {"busy": False, "last": None, "error": None, "explain": {}, "explain_busy": set()},
+    "recycle": {"busy": False, "phase": "", "item": "", "detail": "", "files_done": 0, "files_total": 0,
+                "bytes_freed": 0, "items": [], "result": None, "cancel": False},
 }
 
 
@@ -153,14 +155,25 @@ def is_locked(p: str) -> bool:
         return False
 
 
-def recycle_contents(folder: str) -> dict:
+def count_files(folder: str) -> int:
+    n = 0
+    for dp, dn, fn in os.walk(folder):
+        n += len(fn)
+    return n
+
+
+def recycle_contents(folder: str, progress=None) -> dict:
     """Recycle every file inside a folder, one directory at a time, skipping locked files.
-    Empty subfolders are removed afterwards. The folder itself stays (apps expect it)."""
+    Empty subfolders are removed afterwards. The folder itself stays (apps expect it).
+    progress(detail, files_advanced, bytes_freed) is called per batch; it returns True to cancel."""
     ok = fail = 0
     last_rc = 0
     freed = 0
     locked = []
+    cancelled = False
     for dp, dn, fn in os.walk(folder, topdown=False):
+        if cancelled:
+            break
         files = []
         for f in fn:
             p = os.path.join(dp, f)
@@ -171,10 +184,16 @@ def recycle_contents(folder: str) -> dict:
             files.append((p, freed_candidate))
         for i in range(0, len(files), 200):
             chunk = files[i:i + 200]
+            if progress and progress(dp, 0, 0):
+                cancelled = True
+                break
             rc = send_to_recycle_bin([p for p, _ in chunk])
             if rc == 0:
                 ok += len(chunk)
-                freed += sum(s for _, s in chunk)
+                b = sum(s for _, s in chunk)
+                freed += b
+                if progress:
+                    progress(dp, len(chunk), b)
                 continue
             # retry one by one to isolate locked files
             for p, s in chunk:
@@ -183,6 +202,8 @@ def recycle_contents(folder: str) -> dict:
                     freed += s
                     continue
                 r1 = send_to_recycle_bin([p])
+                if progress:
+                    progress(p, 1, s if r1 == 0 else 0)
                 if r1 == 0 and not os.path.exists(p):
                     ok += 1
                     freed += s
@@ -198,10 +219,14 @@ def recycle_contents(folder: str) -> dict:
                 os.rmdir(os.path.join(dp, d))
             except OSError:
                 pass
-    return {"ok": ok, "fail": fail, "rc": last_rc, "freed": freed, "locked": locked}
+    return {"ok": ok, "fail": fail, "rc": last_rc, "freed": freed, "locked": locked, "cancelled": cancelled}
 
 
 CONTENT_CATEGORIES = {"Caches and temp"}
+
+
+def _rprog(**kw):
+    STATE["recycle"].update(kw)
 
 
 def recycle_findings(ids: list[str]) -> dict:
@@ -209,37 +234,81 @@ def recycle_findings(ids: list[str]) -> dict:
     by_id = {f["id"]: f for f in scan.get("findings", [])}
     done, failed, freed = [], [], 0
     partial = []
+    R = STATE["recycle"]
+    # phase 1: count the work so the bar has a total
+    _rprog(phase="Counting files", item="", detail="", files_done=0, files_total=0, bytes_freed=0,
+           items=[{"id": i, "name": (by_id.get(i) or {}).get("name", i), "status": "waiting"} for i in ids])
+    total = 0
     for fid in ids:
         f = by_id.get(fid)
+        if not f:
+            continue
+        if f.get("kind") == "dir" and f.get("category") in CONTENT_CATEGORIES and os.path.isdir(f["path"]):
+            _rprog(detail=f["path"])
+            total += count_files(f["path"])
+        else:
+            total += max(1, len(expand_finding_paths(f)))
+        _rprog(files_total=total)
+    _rprog(phase="Recycling")
+
+    def item_status(fid, status):
+        for it in R["items"]:
+            if it["id"] == fid:
+                it["status"] = status
+
+    def cb(detail, n, b):
+        R["files_done"] += n
+        R["bytes_freed"] += b
+        R["detail"] = detail
+        return R["cancel"]
+
+    for fid in ids:
+        if R["cancel"]:
+            item_status(fid, "stopped")
+            continue
+        f = by_id.get(fid)
+        item_status(fid, "working")
+        _rprog(item=(f or {}).get("name", fid), detail=(f or {}).get("path", ""))
         if not f or f.get("action") != "recycle" or f.get("kind") == "bin":
             failed.append({"id": fid, "name": f["name"] if f else fid, "path": f["path"] if f else "", "error": "not recyclable",
                            "title": "Not recyclable", "hint": "This item is a manual step or information only."})
             continue
         if f.get("kind") == "dir" and f.get("category") in CONTENT_CATEGORIES and os.path.isdir(f["path"]):
-            r = recycle_contents(f["path"])
+            r = recycle_contents(f["path"], cb)
             rec = {"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
                    "path": f["path"], "bytes": r["freed"], "count": r["ok"], "skipped": r["fail"], "rc": r["rc"]}
             with open(UNDO, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec) + "\n")
             freed += r["freed"]
-            if r["ok"] and not r["fail"]:
+            if r.get("cancelled"):
+                f["bytes"] = max(0, f["bytes"] - r["freed"])
+                f["partial"] = f"{r['ok']} files recycled, stopped by you"
+                item_status(fid, "stopped")
+                partial.append({"id": fid, "name": f["name"], "path": f["path"], "ok": r["ok"], "fail": r["fail"],
+                                "freed": r["freed"], "locked": r["locked"], "code": 0, "title": "Stopped", "hint": "You stopped the run. Tick it again to continue where it left off."})
+            elif r["ok"] and not r["fail"]:
                 f["recycled"] = rec["when"]
                 done.append(fid)
+                item_status(fid, "done")
             elif r["ok"]:
+                item_status(fid, "partial")
                 f["bytes"] = max(0, f["bytes"] - r["freed"])
                 f["partial"] = f"{r['ok']} files recycled, {r['fail']} skipped"
                 e = explain_rc(r["rc"])
                 partial.append({"id": fid, "name": f["name"], "path": f["path"], "ok": r["ok"], "fail": r["fail"],
                                 "freed": r["freed"], "locked": r["locked"], **e})
             else:
+                item_status(fid, "failed")
                 e = explain_rc(r["rc"])
                 failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": f"shell error {r['rc']}", "locked": r["locked"], **e})
             continue
         paths = [p for p in expand_finding_paths(f) if os.path.exists(p)]
         if not paths:
+            item_status(fid, "failed")
             failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": "already gone", **explain_rc(2)})
             continue
         rc = send_to_recycle_bin(paths)
+        cb(f["path"], len(paths), f["bytes"] if rc == 0 else 0)
         rec = {"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
                "path": f["path"], "bytes": f["bytes"], "count": len(paths), "rc": rc}
         with open(UNDO, "a", encoding="utf-8") as fh:
@@ -248,13 +317,26 @@ def recycle_findings(ids: list[str]) -> dict:
             f["recycled"] = rec["when"]
             freed += f["bytes"]
             done.append(fid)
+            item_status(fid, "done")
         else:
+            item_status(fid, "failed")
             failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": f"shell error {rc}", **explain_rc(rc or 0x402)})
     if STATE["scan"]:
         files = snapshots()
         if files:
             jsave(files[-1], STATE["scan"])
-    return {"done": done, "failed": failed, "partial": partial, "freed": freed, "space": scanner.drive_space()}
+    return {"done": done, "failed": failed, "partial": partial, "freed": freed, "space": scanner.drive_space(), "cancelled": R["cancel"]}
+
+
+def recycle_thread(ids: list[str]):
+    R = STATE["recycle"]
+    try:
+        R["result"] = recycle_findings(ids)
+    except Exception as e:  # pragma: no cover
+        R["result"] = {"done": [], "failed": [{"id": "", "name": "Recycle run", "path": "", "error": repr(e), "title": "Unexpected error", "hint": "Try again. If it repeats, report the error text."}], "partial": [], "freed": 0, "space": scanner.drive_space()}
+    finally:
+        R["phase"] = "Finished"
+        R["busy"] = False
 
 
 # ---------------------------------------------------------------- manual steps
@@ -265,6 +347,29 @@ def process_running(*names: str) -> list[str]:
     except (OSError, subprocess.TimeoutExpired):
         return []
     return [n for n in names if f'"{n.lower()}"' in out]
+
+
+def browser_exe(name: str) -> str | None:
+    """Full path of chrome.exe / msedge.exe from the App Paths registry or the usual folders."""
+    try:
+        import winreg
+        key = os.path.join(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths", name)
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    v, _ = winreg.QueryValueEx(k, None)
+                    if v and os.path.exists(v):
+                        return v
+            except OSError:
+                continue
+    except Exception:
+        pass
+    sub = os.path.join("Google", "Chrome", "Application", "chrome.exe") if name == "chrome.exe" else os.path.join("Microsoft", "Edge", "Application", "msedge.exe")
+    for base in (os.environ.get("PROGRAMFILES", ""), os.environ.get("PROGRAMFILES(X86)", ""), os.environ.get("LOCALAPPDATA", "")):
+        c = os.path.join(base, sub)
+        if base and os.path.exists(c):
+            return c
+    return shutil.which(name)
 
 
 def run_elevated(exe: str, args: str) -> bool:
@@ -334,12 +439,18 @@ def manual_run(fid: str, op: str) -> dict:
             return {"ok": True, "message": f"Emptied the Recycle Bin: {scanner.fmt_bytes(before - after)} freed.", "freed": before - after}
         return {"ok": False, "error": f"Windows refused (code {rc}). Open the Recycle Bin and empty it there."}
     if op == "open_clear":
-        p = f["path"].lower()
-        if "msedge" in p or "microsoft\\edge" in p:
-            subprocess.Popen(["cmd", "/c", "start", "", "msedge", "edge://settings/clearBrowserData"])
-        else:
-            subprocess.Popen(["cmd", "/c", "start", "", "chrome", "chrome://settings/clearBrowserData"])
-        return {"ok": True, "message": "Opened the Delete browsing data page. Pick 'All time', tick only 'Cached images and files', then delete."}
+        p = f["path"]
+        edge = "msedge" in p.lower() or "microsoft\\edge" in p.lower()
+        # profile folder from the cache path: ...\User Data\<Profile>\Cache
+        import re as _re
+        m = _re.search(r"User Data\\([^\\]+)\\", p, _re.I)
+        profile = m.group(1) if m else "Default"
+        exe = browser_exe("msedge.exe" if edge else "chrome.exe")
+        url = ("edge" if edge else "chrome") + "://settings/clearBrowserData"
+        if not exe:
+            return {"ok": False, "error": "Could not find the browser executable. Open the browser and paste this in the address bar: " + url}
+        subprocess.Popen([exe, f"--profile-directory={profile}", url])
+        return {"ok": True, "message": f"Opened the Delete browsing data page in profile '{profile}'. Pick 'All time', tick only 'Cached images and files', then delete."}
     if op == "recycle_if_closed":
         p = f["path"].lower()
         exe = "msedge.exe" if ("msedge" in p or "microsoft\\edge" in p) else "chrome.exe"
@@ -693,6 +804,8 @@ class H(BaseHTTPRequestHandler):
             self._json({"notes": load_context()})
         elif u.path == "/api/manual":
             self._json({"items": manual_items()})
+        elif u.path == "/api/recycle":
+            self._json(STATE["recycle"])
         else:
             self._json({"error": "not found"}, 404)
 
@@ -718,9 +831,17 @@ class H(BaseHTTPRequestHandler):
             if not ids:
                 self._json({"ok": False, "error": "nothing selected"})
                 return
-            res = recycle_findings(ids)
-            res["ok"] = not res["failed"]
-            self._json(res)
+            R = STATE["recycle"]
+            if R["busy"]:
+                self._json({"ok": False, "error": "A recycle run is already in progress."})
+                return
+            R.update({"busy": True, "cancel": False, "result": None, "phase": "Starting", "item": "", "detail": "",
+                      "files_done": 0, "files_total": 0, "bytes_freed": 0, "items": []})
+            threading.Thread(target=recycle_thread, args=(ids,), daemon=True).start()
+            self._json({"ok": True})
+        elif u.path == "/api/recycle/stop":
+            STATE["recycle"]["cancel"] = True
+            self._json({"ok": True})
         elif u.path == "/api/rules":
             rules = b.get("rules")
             if not isinstance(rules, list):

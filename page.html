@@ -385,14 +385,29 @@ function confirmRecycle(){
   const items = SCAN.findings.filter(f => SEL.has(f.id));
   $('#ovsum').textContent = items.length + ' items, ' + fmt(items.reduce((a, f) => a + f.bytes, 0)) + '. They move to the Recycle Bin, not permanently deleted.';
   $('#ovlist').innerHTML = items.map(f => `<li>${esc(f.name)} <span class="small">(${fmt(f.bytes)}${f.kind === 'glob' ? ', LRV/THM files' : f.kind === 'list' ? ', ' + f.files.length + ' files' : ''})</span></li>`).join('');
-  $('#ovmsg').textContent = ''; $('#ovgo').disabled = false; $('#ovgo').style.display = ''; $('#ovcancel').textContent = 'Cancel'; $('#ov').style.display = 'flex';
+  $('#ovmsg').textContent = ''; $('#ovgo').disabled = false; $('#ovgo').style.display = ''; $('#ovlist').style.display = ''; const c = $('#ovcancel'); c.textContent = 'Cancel'; c.disabled = false; c.onclick = hideOv; $('#ov').style.display = 'flex';
 }
 function hideOv(){ $('#ov').style.display = 'none'; }
+const ICON = {waiting: '○', working: '◌', done: '✓', partial: '◐', failed: '✗', stopped: '■'};
+function renderProgress(R){
+  const pct = R.files_total ? Math.min(100, Math.round(R.files_done / R.files_total * 100)) : 0;
+  const counting = R.phase === 'Counting files';
+  const shortDetail = (R.detail || '').length > 70 ? '…' + R.detail.slice(-69) : (R.detail || '');
+  return `<div class="barrow" style="margin-top:4px"><div class="bar ${counting ? 'ind' : ''}"><i style="width:${pct}%"></i></div><span class="small" style="min-width:52px;text-align:right">${counting ? '' : pct + '%'}</span></div>
+    <div class="small" style="margin-top:6px"><b>${esc(R.phase)}</b>${R.item ? ' · ' + esc(R.item) : ''} · ${R.files_done.toLocaleString()}${R.files_total ? ' of ' + R.files_total.toLocaleString() : ''} files · ${fmt(R.bytes_freed)} freed</div>
+    <div class="small" style="opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(R.detail || '')}">${esc(shortDetail)}</div>
+    <ul style="margin-top:8px">${(R.items || []).map(it => `<li><span style="display:inline-block;width:16px;color:${it.status === 'done' ? 'var(--ok)' : it.status === 'failed' ? 'var(--bad)' : it.status === 'working' ? 'var(--acc)' : 'var(--mute)'}">${ICON[it.status] || '○'}</span>${esc(it.name)} <span class="small">${it.status}</span></li>`).join('')}</ul>`;
+}
 async function doRecycle(){
-  $('#ovgo').disabled = true; $('#ovmsg').innerHTML = '<span class="spin on" style="vertical-align:middle"></span> Moving to the Recycle Bin… large cache folders take a minute.';
-  const r = await api('/api/recycle', {ids: [...SEL]});
+  $('#ovgo').disabled = true; $('#ovcancel').textContent = 'Stop'; $('#ovcancel').onclick = stopRecycle;
+  const start = await api('/api/recycle', {ids: [...SEL]});
+  if (!start.ok){ $('#ovmsg').innerHTML = '<span class="msg bad">' + esc(start.error) + '</span>'; $('#ovgo').disabled = false; resetCancel(); return; }
+  let R;
+  do { await new Promise(res => setTimeout(res, 600)); R = await api('/api/recycle'); $('#ovlist').style.display = 'none'; $('#ovmsg').innerHTML = renderProgress(R); } while (R.busy);
+  const r = R.result || {done: [], failed: [], partial: [], freed: 0};
+  resetCancel();
   const probs = [...(r.partial || []).map(p => ({...p, kind: 'partial'})), ...(r.failed || []).map(p => ({...p, kind: 'failed'}))];
-  let html = r.done.length ? `<div class="msg ok">${r.done.length} item${r.done.length > 1 ? 's' : ''} recycled, ${fmt(r.freed)} freed.</div>` : '';
+  let html = (r.cancelled ? '<div class="msg bad">Stopped by you.</div>' : '') + (r.done.length ? `<div class="msg ok">${r.done.length} item${r.done.length > 1 ? 's' : ''} recycled, ${fmt(r.freed)} freed.</div>` : (r.freed ? `<div class="msg ok">${fmt(r.freed)} freed.</div>` : ''));
   if (probs.length){
     html += `<div class="sub">${probs.length} need${probs.length > 1 ? '' : 's'} attention</div>` + probs.map(p => `<div class="q">
       <div class="qt">${esc(p.name)} <span class="badge ${p.kind === 'partial' ? 'review' : ''}">${p.kind === 'partial' ? 'partly done' : esc(p.title || 'failed')}</span></div>
@@ -406,6 +421,8 @@ async function doRecycle(){
   if (!probs.length) setTimeout(hideOv, 1500);
 }
 function retryOne(id){ SEL = new Set([id]); hideOv(); confirmRecycle(); }
+async function stopRecycle(){ $('#ovcancel').disabled = true; $('#ovcancel').textContent = 'Stopping…'; await api('/api/recycle/stop', {}); }
+function resetCancel(){ const c = $('#ovcancel'); c.disabled = false; c.textContent = 'Close'; c.onclick = hideOv; }
 
 // ---------- tree
 function renderTree(){
