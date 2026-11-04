@@ -226,7 +226,7 @@ async function poll(){
   $('#claudebar').style.display = s.claude_busy ? '' : 'none'; $('#btnask').disabled = !!s.claude_busy;
   $('#metafree').textContent = 'Free on C: ' + fmt(s.space.free) + ' of ' + fmt(s.space.total);
   $('#stfree').textContent = fmt(s.space.free);
-  if (!s.scanning && !s.claude_busy && pollT){ clearInterval(pollT); pollT = null; await loadScan(); await loadClaude(); }
+  if (!s.scanning && !s.claude_busy && pollT){ clearInterval(pollT); pollT = null; $('#scanmsg').textContent = 'Scan complete.'; await loadScan(); await loadClaude(); }
   if (s.claude_exe !== CLI){ CLI = s.claude_exe; $('#claudecli').innerHTML = CLI ? 'CLI found: <code>' + esc(CLI) + '</code>' : '<span class="msg bad">Claude Code CLI not found.</span> Install it from claude.com/claude-code, or set <code>claude_path</code> in the config file.'; }
   return s;
 }
@@ -312,7 +312,7 @@ function updateSel(){
   const items = SCAN ? SCAN.findings.filter(f => SEL.has(f.id)) : [];
   const tot = items.reduce((a, f) => a + f.bytes, 0);
   $('#stsel').textContent = items.length ? items.length + ' · ' + fmt(tot) : '0';
-  $('#actbar').style.display = items.length ? '' : 'none';
+  $('#actbar').style.display = items.length ? 'block' : 'none';
   $('#actsum').textContent = items.length + ' item' + (items.length > 1 ? 's' : '') + ', ' + fmt(tot);
   document.querySelectorAll('.rowhead input').forEach(i => { const id = i.closest('.item').id; i.checked = SEL.has(id); });
 }
