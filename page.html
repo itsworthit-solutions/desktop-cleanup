@@ -67,7 +67,25 @@ code{font-size:.85em;background:var(--soft);border-radius:4px;padding:1px 5px}
 .rowbody{padding:10px 12px 12px;border-top:1px solid var(--line);font-size:.9rem}
 .kv{display:grid;grid-template-columns:minmax(90px,28%) 1fr;gap:4px 10px;margin-top:8px;font-size:.88rem}
 .kv .k{color:var(--mute)} .kv .v{word-break:break-all}
-.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+/* claude card */
+.md{font-size:.93rem;line-height:1.5}
+.md p{margin:6px 0}.md ul,.md ol{margin:6px 0;padding-left:22px}.md li{margin:3px 0}
+.md h1,.md h2,.md h3{font-size:.95rem;margin:10px 0 4px}.md code{font-size:.85em}.md pre{margin:6px 0}
+.md strong{font-weight:600}
+.qs{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.q{background:var(--soft);border-radius:10px;padding:10px 12px;margin-top:8px}
+.q .qt{font-weight:600;margin-bottom:6px}
+.q .qa{font-size:.78rem;color:var(--mute);margin-bottom:6px}
+.opts{display:flex;gap:6px;flex-wrap:wrap}
+.opt{font-size:.85rem;border:1px solid var(--line);border-radius:99px;padding:4px 12px;background:var(--card);color:var(--ink);cursor:pointer}
+.opt.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc);font-weight:600}
+.opts input[type=text]{width:auto;flex:1 1 160px;padding:4px 10px;border-radius:99px;font-size:.85rem}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:.85rem;color:var(--mute)}
+.chk input{accent-color:var(--acc)}
+.verd{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.verd span{font-size:.8rem;border-radius:99px;padding:2px 10px;background:var(--soft);color:var(--mute)}
+.verd b{color:var(--ink)}
 .cathead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .cathead h2{margin:0}
 .cathead .tot{color:var(--mute);font-size:.85rem}
@@ -134,11 +152,28 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   <button class="on" data-t="findings">Findings<span class="nb" id="nbf"></span></button>
   <button data-t="folders">Folders</button>
   <button data-t="history">History</button>
-  <button data-t="claude">Claude<span class="nb" id="nbc"></span></button>
   <button data-t="rules">Rules<span class="nb" id="nbr"></span></button>
 </div>
 
 <section id="t-findings">
+  <div class="card" id="claudecard">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Claude review</h2><span class="small" id="claudecli"></span></div>
+    <div class="small" style="margin-top:4px">Sends the findings to Claude Code on your own account (plan usage, not API credits). Claude only recommends; nothing is deleted by it. Verdicts show on each finding. When Claude needs context it asks below, and your answers are remembered for the next audit.</div>
+    <textarea id="q" placeholder="Optional: anything Claude should know, e.g. 'The Vlog Footage folder is my working copy for editing.'" style="margin-top:10px;min-height:56px"></textarea>
+    <div class="actions"><button class="primary" id="btnask" onclick="askClaude()">Ask Claude</button><span class="small" id="claudemsg"></span></div>
+    <div class="barrow" id="claudebar" style="display:none"><div class="bar ind"><i></i></div><span class="small">Claude is reading the audit…</span></div>
+    <div id="claudeout" style="display:none">
+      <div class="verd" id="verdsum"></div>
+      <div class="md" id="claudesum" style="margin-top:10px"></div>
+      <div class="actions" id="claudeacts"></div>
+      <div class="qs" id="qs" style="display:none">
+        <div style="font-weight:600">Claude needs a bit more context</div>
+        <div id="qlist"></div>
+        <div class="actions"><button class="primary" onclick="sendAnswers()">Send answers</button><label class="chk"><input type="checkbox" id="savenotes" checked> Remember these answers for future audits</label></div>
+      </div>
+      <details style="margin-top:10px"><summary class="small">Raw reply</summary><pre id="clauderaw"></pre></details>
+    </div>
+  </div>
   <div class="chips" id="filters">
     <span class="chip on" data-f="all">All</span>
     <span class="chip" data-f="safe">Safe</span>
@@ -161,19 +196,13 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   <div class="card"><h2>Recycle log</h2><div class="small">Everything the app moved to the Recycle Bin. Restore from the Recycle Bin itself if you change your mind.</div><div id="undo" style="margin-top:8px"></div></div>
 </section>
 
-<section id="t-claude" style="display:none">
-  <div class="card">
-    <h2>Ask Claude about this audit</h2>
-    <div class="small" id="claudecli">Checking for the Claude Code CLI…</div>
-    <div class="hint">Runs the Claude Code CLI in headless mode on your own Claude account (plan usage, not API credits). The audit JSON goes to Claude; nothing is deleted by Claude. Its verdicts show as pills in the Findings tab.</div>
-    <textarea id="q" placeholder="Optional question, e.g. 'Which of these can I remove safely before a trip? I keep all GoPro footage on the D drive.'" style="margin-top:10px"></textarea>
-    <div class="actions"><button class="primary" id="btnask" onclick="askClaude()">Ask Claude</button><span class="small" id="claudemsg"></span></div>
-    <div class="barrow" id="claudebar" style="display:none"><div class="bar ind"><i></i></div><span class="small">Claude is reading the audit…</span></div>
-  </div>
-  <div class="card" id="claudeans" style="display:none"><h2>Answer</h2><div id="claudesum" style="white-space:pre-wrap"></div><details style="margin-top:8px"><summary class="small">Raw reply</summary><pre id="clauderaw"></pre></details></div>
-</section>
-
 <section id="t-rules" style="display:none">
+  <div class="card">
+    <h2>Context notes for Claude</h2>
+    <div class="small">Facts Claude gets with every review. Your answers to its questions land here. Edit or remove them any time.</div>
+    <div id="notes" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="nnew" class="grow" placeholder="e.g. The Vlog Footage folder is my working copy; D is the archive."><button class="small" onclick="addNote()">Add</button></div>
+  </div>
   <div class="card">
     <h2>Standing rules</h2>
     <div class="small">A rule matches a path prefix or a glob (<code>*.LRV</code>, <code>C:\Users\andre\Videos\vpc*</code>). <b>skip</b> hides the finding, <b>safe</b> / <b>review</b> / <b>keep</b> override the confidence.</div>
@@ -227,7 +256,7 @@ async function poll(){
   $('#metafree').textContent = 'Free on C: ' + fmt(s.space.free) + ' of ' + fmt(s.space.total);
   $('#stfree').textContent = fmt(s.space.free);
   if (!s.scanning && !s.claude_busy && pollT){ clearInterval(pollT); pollT = null; $('#scanmsg').textContent = 'Scan complete.'; await loadScan(); await loadClaude(); }
-  if (s.claude_exe !== CLI){ CLI = s.claude_exe; $('#claudecli').innerHTML = CLI ? 'CLI found: <code>' + esc(CLI) + '</code>' : '<span class="msg bad">Claude Code CLI not found.</span> Install it from claude.com/claude-code, or set <code>claude_path</code> in the config file.'; }
+  if (s.claude_exe !== CLI){ CLI = s.claude_exe; $('#claudecli').innerHTML = CLI ? '<span class="msg ok">CLI ready</span>' : '<span class="msg bad">Claude Code CLI not found</span>'; $('#claudecli').title = CLI || 'Install Claude Code from claude.com/claude-code, or set claude_path in the config file.'; }
   return s;
 }
 function startPolling(){ if (!pollT) pollT = setInterval(poll, 1500); }
@@ -261,7 +290,6 @@ function render(){
   const live = SCAN.findings.filter(f => !f.hidden && !f.recycled);
   $('#stcount').textContent = live.length; $('#nbf').textContent = live.length;
   $('#strecl').textContent = fmt(live.filter(f => f.confidence !== 'keep' && f.action !== 'none').reduce((a, f) => a + f.bytes, 0));
-  $('#nbc').textContent = SCAN.findings.filter(f => f.claude).length || '';
   const cats = {}; fs.forEach(f => (cats[f.category] = cats[f.category] || []).push(f));
   const order = ['System','Caches and temp','Downloads','GoPro sidecars','Export versions','Duplicates','Already archived','Large files'];
   const names = Object.keys(cats).sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
@@ -280,7 +308,8 @@ function render(){
 }
 function row(f){
   const open = OPEN.has(f.id), can = f.action === 'recycle' && !f.recycled;
-  const cl = f.claude ? `<span class="pill ${esc(f.claude.verdict)}" title="${esc(f.claude.reason)}">Claude: ${esc(f.claude.verdict)}</span>` : '';
+  const VL = {delete: 'Claude: safe to recycle', keep: 'Claude: keep', ask: 'Claude: needs your answer'};
+  const cl = f.claude ? `<span class="pill ${esc(f.claude.verdict)}" title="${esc(f.claude.reason)}">${VL[f.claude.verdict] || 'Claude: ' + esc(f.claude.verdict)}</span>` : '';
   const badge = f.recycled ? '<span class="badge">recycled</span>' : f.action === 'command' ? '<span class="badge">command</span>' : `<span class="badge ${f.confidence}">${f.confidence === 'keep' ? 'info' : f.confidence}</span>`;
   const sub = f.kind === 'glob' ? 'LRV + THM files inside ' + f.path : f.kind === 'list' ? f.files.length + ' files in ' + f.path : f.path;
   return `<div class="item ${f.recycled ? 'recycled' : ''}" id="${f.id}">
@@ -361,13 +390,71 @@ async function loadHistory(){
   $('#undo').innerHTML = h.undo.length ? '<table><tr><th>When</th><th>Item</th><th class="num">Size</th><th>Result</th></tr>' + h.undo.map(u => `<tr><td>${esc(u.when.replace('T',' '))}</td><td title="${esc(u.path)}">${esc(u.path)}${u.count > 1 ? ' <span class="small">(' + u.count + ' files)</span>' : ''}</td><td class="num">${fmt(u.bytes)}</td><td>${u.rc === 0 ? '<span class="msg ok">recycled</span>' : '<span class="msg bad">error ' + u.rc + '</span>'}</td></tr>`).join('') + '</table>' : '<div class="small">Nothing recycled yet.</div>';
 }
 
+// ---------- markdown (small, safe subset: headings, bold, italics, code, lists, paragraphs)
+function md(src){
+  const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, '$1<em>$2</em>');
+  const lines = String(src || '').replace(/\r/g, '').split('\n'); let out = '', list = null, para = [], code = null;
+  const flushP = () => { if (para.length){ out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } };
+  const flushL = () => { if (list){ out += `</${list}>`; list = null; } };
+  for (const raw of lines){
+    if (code !== null){ if (raw.startsWith('```')){ out += '<pre>' + esc(code.join('\n')) + '</pre>'; code = null; } else code.push(raw); continue; }
+    const l = raw.trim();
+    if (l.startsWith('```')){ flushP(); flushL(); code = []; continue; }
+    if (!l){ flushP(); flushL(); continue; }
+    let m;
+    if ((m = l.match(/^(#{1,3})\s+(.*)$/))){ flushP(); flushL(); out += `<h${m[1].length + 1}>${inline(m[2])}</h${m[1].length + 1}>`; continue; }
+    if ((m = l.match(/^[-*•]\s+(.*)$/))){ flushP(); if (list !== 'ul'){ flushL(); list = 'ul'; out += '<ul>'; } out += '<li>' + inline(m[1]) + '</li>'; continue; }
+    if ((m = l.match(/^\d+[.)]\s+(.*)$/))){ flushP(); if (list !== 'ol'){ flushL(); list = 'ol'; out += '<ol>'; } out += '<li>' + inline(m[1]) + '</li>'; continue; }
+    flushL(); para.push(l);
+  }
+  flushP(); flushL(); if (code) out += '<pre>' + esc(code.join('\n')) + '</pre>';
+  return out;
+}
+
 // ---------- claude
-async function askClaude(){ const r = await api('/api/claude', {question: $('#q').value}); $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ startPolling(); poll(); } }
+let QA = {};   // question id -> {text, answer}
+async function askClaude(){ const r = await api('/api/claude', {question: $('#q').value}); $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ QA = {}; startPolling(); poll(); } }
+async function sendAnswers(){
+  const answers = Object.values(QA).filter(a => a.answer);
+  if (!answers.length){ $('#claudemsg').textContent = 'Pick an answer first.'; return; }
+  const r = await api('/api/claude', {question: $('#q').value, answers, save_notes: $('#savenotes').checked});
+  $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ QA = {}; startPolling(); poll(); loadNotes(); }
+}
+function pick(qid, text, value, free){
+  QA[qid] = {text, answer: value};
+  document.querySelectorAll(`[data-q="${qid}"] .opt`).forEach(o => o.classList.toggle('on', !free && o.dataset.v === value));
+  if (!free){ const inp = document.querySelector(`[data-q="${qid}"] input`); if (inp) inp.value = ''; }
+}
 async function loadClaude(){
   const c = await api('/api/claude');
   if (c.error){ $('#claudemsg').innerHTML = '<span class="msg bad" style="white-space:pre-wrap">' + esc(c.error) + '</span>'; }
-  if (c.last && !c.last.error){ $('#claudeans').style.display = ''; $('#claudesum').textContent = c.last.summary || ''; $('#clauderaw').textContent = c.last.raw || ''; $('#claudemsg').textContent = 'Answered ' + (c.last.when || '').replace('T',' ') + ' · ' + Object.keys(c.last.verdicts || {}).length + ' verdicts'; }
+  const l = c.last; if (!l || l.error) return;
+  $('#claudeout').style.display = '';
+  $('#claudesum').innerHTML = md(l.summary);
+  $('#clauderaw').textContent = l.raw || '';
+  const v = Object.values(l.verdicts || {}), n = k => v.filter(x => x.verdict === k).length;
+  $('#verdsum').innerHTML = `<span><b>${n('delete')}</b> safe to recycle</span><span><b>${n('keep')}</b> keep</span><span><b>${n('ask')}</b> need your answer</span>`;
+  $('#claudemsg').textContent = 'Answered ' + (l.when || '').replace('T',' ');
+  const delIds = SCAN ? SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled) : [];
+  const delBytes = delIds.reduce((a, f) => a + f.bytes, 0);
+  $('#claudeacts').innerHTML = delIds.length ? `<button class="small" onclick="selClaude()">Select everything Claude says delete (${delIds.length} · ${fmt(delBytes)})</button><button class="small" onclick="FILTER='claude';document.querySelectorAll('#filters .chip').forEach(x=>x.classList.toggle('on',x.dataset.f==='claude'));render()">Show them</button>` : '';
+  const qs = l.questions || [];
+  $('#qs').style.display = qs.length ? '' : 'none';
+  $('#qlist').innerHTML = qs.map(q => {
+    const names = (q.applies_to || []).map(id => (SCAN && SCAN.findings.find(f => f.id === id) || {}).name).filter(Boolean);
+    return `<div class="q" data-q="${esc(q.id)}"><div class="qt">${esc(q.text)}</div>${names.length ? `<div class="qa">About: ${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ' and ' + (names.length - 6) + ' more' : ''}</div>` : ''}
+      <div class="opts">${(q.options || []).map(o => `<span class="opt" data-v="${esc(o)}" onclick="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, '${esc(o).replace(/'/g, "\\'")}', false)">${esc(o)}</span>`).join('')}
+      <input type="text" placeholder="Other…" oninput="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, this.value, true)"></div></div>`;
+  }).join('');
 }
+function selClaude(){ SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled).forEach(f => SEL.add(f.id)); render(); }
+
+// ---------- context notes
+let NOTES = [];
+async function loadNotes(){ NOTES = (await api('/api/context')).notes || []; renderNotes(); }
+function renderNotes(){ $('#notes').innerHTML = NOTES.length ? '<table>' + NOTES.map((n, i) => `<tr><td>${esc(n.text)}</td><td class="num"><span class="small">${esc((n.when || '').slice(0, 10))}</span></td><td><button class="small danger" onclick="delNote(${i})">Remove</button></td></tr>`).join('') + '</table>' : '<div class="small">No notes yet.</div>'; }
+async function addNote(){ const t = $('#nnew').value.trim(); if (!t) return; NOTES.push({text: t, when: new Date().toISOString()}); $('#nnew').value = ''; await api('/api/context', {notes: NOTES}); renderNotes(); }
+async function delNote(i){ NOTES.splice(i, 1); await api('/api/context', {notes: NOTES}); renderNotes(); }
 
 // ---------- rules
 async function loadRules(){ RULES = (await api('/api/rules')).rules || []; renderRules(); }
@@ -380,6 +467,6 @@ async function delRule(i){ RULES.splice(i, 1); await saveRules(); }
 async function saveRules(){ await api('/api/rules', {rules: RULES}); renderRules(); await loadScan(); }
 
 // ---------- boot
-(async () => { await poll(); await loadRules(); await loadScan(); await loadClaude(); const s = await poll(); if (s.scanning || s.claude_busy) startPolling(); })();
+(async () => { await poll(); await loadRules(); await loadNotes(); await loadScan(); await loadClaude(); const s = await poll(); if (s.scanning || s.claude_busy) startPolling(); })();
 </script>
 </main></body></html>

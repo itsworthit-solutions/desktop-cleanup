@@ -190,70 +190,135 @@ def find_claude() -> str | None:
     return None
 
 
+CONTEXT = os.path.join(DATA, "context.json")
+
 CLAUDE_SYSTEM = (
-    "You are reviewing a disk cleanup audit for the user's own Windows laptop. "
-    "You receive JSON findings (id, category, path, bytes, reason, confidence). "
-    "Answer in two parts. Part 1: a short plain-English summary (max 6 sentences) of what is safe, what to check, and the biggest wins. "
-    "Part 2: a JSON array, inside a ```json fence, with one object per finding you have a view on: "
-    '{"id": "...", "verdict": "delete"|"keep"|"ask", "reason": "<= 20 words"}. '
-    "Prefer 'ask' when a file could be irreplaceable (personal video, photos, project files). "
+    "You review a disk cleanup audit for the user's own Windows laptop. You receive findings as JSON "
+    "(id, category, path, bytes, reason, confidence) plus standing context notes the user wrote earlier. "
+    "Reply with ONE JSON object inside a ```json fence and nothing else:\n"
+    "{\n"
+    '  "summary": "<markdown, max 8 short lines: biggest wins first, what is safe, what needs a check>",\n'
+    '  "verdicts": [{"id": "f1", "verdict": "delete"|"keep"|"ask", "reason": "<= 15 words"}],\n'
+    '  "questions": [{"id": "q1", "text": "<one clear question>", "options": ["...", "..."], "applies_to": ["f12", "f13"]}]\n'
+    "}\n"
+    "Rules: give a verdict for every finding. Use 'delete' only when the item is clearly re-creatable or redundant "
+    "(caches, installers, exact duplicates, sidecar files, an older export next to a newer one). "
+    "Use 'ask' when the answer depends on something only the user knows (is this a working copy, is this project finished, "
+    "do you still need this export) and add a question for it with 2 to 4 short multiple-choice options; group findings "
+    "that share the same question. Respect the context notes: when a note already answers a question, do not ask it again. "
+    "After the user answers, update the verdicts and return questions only for what is still unclear. "
     "Never suggest permanent deletion; the app only uses the Recycle Bin. Do not run tools."
 )
 
 
-def ask_claude(question: str, findings: list[dict]) -> dict:
+def load_context() -> list[dict]:
+    return jload(CONTEXT, {"notes": []}).get("notes", [])
+
+
+def save_context(notes: list[dict]):
+    jsave(CONTEXT, {"notes": notes})
+
+
+def _parse_claude_json(text: str) -> dict | None:
+    import re
+    m = re.search(r"```json\s*(\{.*?\})\s*```", text, re.S)
+    cands = [m.group(1)] if m else []
+    s, e = text.find("{"), text.rfind("}")
+    if s >= 0 and e > s:
+        cands.append(text[s:e + 1])
+    for c in cands:
+        try:
+            j = json.loads(c)
+            if isinstance(j, dict):
+                return j
+        except ValueError:
+            continue
+    return None
+
+
+def ask_claude(question: str, findings: list[dict], answers: list[dict] | None = None,
+               resume: str | None = None) -> dict:
     exe = find_claude()
     if not exe:
         return {"error": "Claude CLI not found. Install Claude Code (https://claude.com/claude-code) or set claude_path in config.json."}
-    compact = [{k: f.get(k) for k in ("id", "category", "path", "bytes", "reason", "confidence", "rule")}
-               for f in findings if not f.get("hidden") and not f.get("recycled")]
-    prompt = (question.strip() or "Review these findings and recommend what to recycle.") + \
-        "\n\nFindings JSON:\n" + json.dumps(compact, indent=0)
-    cmd = [exe, "-p", "--output-format", "json", "--system-prompt", CLAUDE_SYSTEM]
+    notes = load_context()
+    if answers and not resume:
+        # no session to resume: fold the answers into the prompt
+        pass
+    if resume:
+        prompt = "The user answered your questions:\n" + "\n".join(
+            f"- Q: {a.get('text','')}\n  A: {a.get('answer','')}" for a in answers or []) + \
+            "\n\nReturn the updated JSON object (summary, verdicts for every finding, remaining questions only)."
+        cmd = [exe, "-p", "--output-format", "json", "--resume", resume]
+    else:
+        compact = [{k: f.get(k) for k in ("id", "category", "path", "bytes", "reason", "confidence", "rule")}
+                   for f in findings if not f.get("hidden") and not f.get("recycled")]
+        parts = []
+        if notes:
+            parts.append("Standing context notes from the user:\n" + "\n".join(f"- {n.get('text')}" for n in notes))
+        if answers:
+            parts.append("Answers the user just gave:\n" + "\n".join(f"- Q: {a.get('text','')}\n  A: {a.get('answer','')}" for a in answers))
+        parts.append((question.strip() or "Review these findings and recommend what to recycle."))
+        parts.append("Findings JSON:\n" + json.dumps(compact, indent=0))
+        prompt = "\n\n".join(parts)
+        cmd = [exe, "-p", "--output-format", "json", "--system-prompt", CLAUDE_SYSTEM]
     try:
         p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                           timeout=240, cwd=DATA)
+                           timeout=300, cwd=DATA)
     except subprocess.TimeoutExpired:
-        return {"error": "Claude did not answer within 4 minutes."}
+        return {"error": "Claude did not answer within 5 minutes."}
     except OSError as e:
         return {"error": f"Could not start the Claude CLI: {e}"}
     out = p.stdout.strip()
+    session_id = None
     try:
         j = json.loads(out)
         text = j.get("result", "")
+        session_id = j.get("session_id")
         if j.get("is_error"):
             if "login" in text.lower():
                 return {"error": "The Claude CLI is not signed in. Run this once in a terminal, then try again:\n"
-                                 f'"{exe}" login', "exe": exe}
+                                 f'& "{exe}" login', "exe": exe}
             return {"error": text or "Claude returned an error."}
     except ValueError:
         text = out or p.stderr.strip() or "No answer."
+    parsed = _parse_claude_json(text) or {}
     verdicts = {}
-    import re
-    m = re.search(r"```json\s*(\[.*?\])\s*```", text, re.S)
-    if m:
-        try:
-            for v in json.loads(m.group(1)):
-                if isinstance(v, dict) and v.get("id"):
-                    verdicts[v["id"]] = v
-        except ValueError:
-            pass
-    summary = text[:m.start()].strip() if m else text
-    return {"summary": summary, "verdicts": verdicts, "raw": text, "exe": exe,
-            "when": dt.datetime.now().isoformat(timespec="seconds")}
+    for v in parsed.get("verdicts", []) or []:
+        if isinstance(v, dict) and v.get("id"):
+            verdicts[v["id"]] = {"verdict": v.get("verdict", "ask"), "reason": v.get("reason", "")}
+    questions = [q for q in (parsed.get("questions") or []) if isinstance(q, dict) and q.get("text")]
+    for i, q in enumerate(questions):
+        q.setdefault("id", f"q{i+1}")
+        q["options"] = [str(o) for o in (q.get("options") or [])][:4]
+        q["applies_to"] = [str(a) for a in (q.get("applies_to") or [])]
+    summary = parsed.get("summary") if parsed else text
+    return {"summary": summary or "", "verdicts": verdicts, "questions": questions, "raw": text, "exe": exe,
+            "session_id": session_id, "when": dt.datetime.now().isoformat(timespec="seconds")}
 
 
-def claude_thread(question: str):
+def claude_thread(question: str, answers: list[dict] | None, save_notes: bool):
     try:
         scan = STATE["scan"] or {}
-        res = ask_claude(question, scan.get("findings", []))
+        last = STATE["claude"].get("last") or {}
+        resume = last.get("session_id") if answers else None
+        if answers and save_notes:
+            notes = load_context()
+            for a in answers:
+                if a.get("answer"):
+                    notes.append({"text": f"{a.get('text','')} -> {a.get('answer','')}",
+                                  "when": dt.datetime.now().isoformat(timespec="seconds")})
+            save_context(notes[-200:])
+        res = ask_claude(question, scan.get("findings", []), answers, resume)
+        if res.get("error") and resume:
+            res = ask_claude(question, scan.get("findings", []), answers, None)   # session expired: start over
         STATE["claude"]["last"] = res
         STATE["claude"]["error"] = res.get("error")
         if STATE["scan"] and res.get("verdicts"):
             for f in STATE["scan"]["findings"]:
                 v = res["verdicts"].get(f["id"])
                 if v:
-                    f["claude"] = {"verdict": v.get("verdict"), "reason": v.get("reason")}
+                    f["claude"] = v
             files = snapshots()
             if files:
                 jsave(files[-1], STATE["scan"])
@@ -338,6 +403,8 @@ class H(BaseHTTPRequestHandler):
             self._json(load_config())
         elif u.path == "/api/claude":
             self._json(STATE["claude"])
+        elif u.path == "/api/context":
+            self._json({"notes": load_context()})
         else:
             self._json({"error": "not found"}, 404)
 
@@ -394,7 +461,15 @@ class H(BaseHTTPRequestHandler):
                 return
             STATE["claude"]["busy"] = True
             STATE["claude"]["error"] = None
-            threading.Thread(target=claude_thread, args=(b.get("question", ""),), daemon=True).start()
+            answers = [a for a in (b.get("answers") or []) if isinstance(a, dict)]
+            threading.Thread(target=claude_thread, args=(b.get("question", ""), answers, bool(b.get("save_notes", True))), daemon=True).start()
+            self._json({"ok": True})
+        elif u.path == "/api/context":
+            notes = b.get("notes")
+            if not isinstance(notes, list):
+                self._json({"ok": False, "error": "notes must be a list"})
+                return
+            save_context([n for n in notes if isinstance(n, dict) and n.get("text")])
             self._json({"ok": True})
         elif u.path == "/api/open":
             p = b.get("path", "")
