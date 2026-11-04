@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desktop Cleanup</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#16181d;--mute:#5d6572;--line:#dfe3e8;--acc:#2b6cf0;--acc-ink:#fff;--ok:#1a8f4c;--bad:#c8372d;--warn:#b7791f;--soft:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#101215;--card:#181b20;--ink:#eceef2;--mute:#9aa3b0;--line:#2a2f37;--acc:#6b9bff;--acc-ink:#0b1020;--ok:#4cc37d;--bad:#ff7b72;--warn:#e3b341;--soft:#20242b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px 16px 90px}
+h1{font-size:1.25rem;margin:4px 0 8px}
+h2{font-size:1rem;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+textarea,input[type=text],input[type=number],select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+textarea{min-height:80px;resize:vertical}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:9px 14px;cursor:pointer}
+button.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+button.danger{color:var(--bad)}
+button.dangerfill{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:600}
+button.small{padding:5px 10px;font-size:.85rem}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grow{flex:1 1 auto}
+.small{font-size:.85rem;color:var(--mute);word-break:break-word}
+.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+pre{white-space:pre-wrap;word-break:break-word;font-size:.8rem;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:320px;overflow:auto}
+code{font-size:.85em;background:var(--soft);border-radius:4px;padding:1px 5px}
+.tabs2{display:flex;align-items:center;flex-wrap:wrap;gap:4px 22px;border-bottom:1px solid var(--line);margin:0 0 12px}
+.tabs2>button:not(.spill){background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:8px 2px;margin-bottom:-1px;color:var(--mute);font-weight:600}
+.tabs2>button.on{color:var(--ink);border-bottom-color:var(--acc)}
+.nb{font-size:.72rem;background:var(--soft);border-radius:99px;padding:0 7px;margin-left:6px;color:var(--mute);font-weight:500}
+.nb:empty{display:none}
+.spill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:.8rem;font-weight:500;padding:3px 10px;border-radius:99px;border:0;line-height:1.3}
+.spill.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.spill.bad{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.spill.active{background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc)}
+.spill .sd{width:8px;height:8px;border-radius:50%;background:currentColor}
+.spill.active .sd{animation:pulse 1.4s ease-in-out infinite}
+.meta2{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:.88rem;color:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--soft);border-radius:8px;padding:7px 10px}
+.stat span{display:block;font-size:.75rem;color:var(--mute)}
+.stat b{font-weight:600;font-size:.95rem}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chip{font-size:.8rem;border:1px solid var(--line);border-radius:99px;padding:2px 10px;color:var(--mute);background:var(--card);cursor:pointer}
+.chip.on{color:var(--ink);border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.badge{font-size:.72rem;border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--mute);white-space:nowrap}
+.badge.safe{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 50%,transparent)}
+.badge.review{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
+.badge.keep{color:var(--mute)}
+.pill{font-size:.72rem;border-radius:99px;padding:1px 9px;color:#fff;background:var(--mute);white-space:nowrap}
+.pill.delete{background:var(--ok)}.pill.keep{background:var(--bad)}.pill.ask{background:var(--warn)}
+/* finding rows */
+.item{padding:0;overflow:hidden;margin-top:8px;border:1px solid var(--line);border-radius:10px}
+.item.recycled{opacity:.5}
+.rowhead{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer}
+.rowhead:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.rowhead input{width:18px;height:18px;margin:0;flex:none;accent-color:var(--acc)}
+.rt{flex:1;min-width:0}
+.rtt{display:flex;gap:8px;align-items:center;min-width:0}
+.rn{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rs{font-size:.82rem;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rsz{flex:none;font-variant-numeric:tabular-nums;font-size:.9rem;min-width:70px;text-align:right}
+.chev{flex:none;display:inline-flex;color:var(--mute);line-height:0;transition:transform .2s}
+.chev svg{display:block;width:18px;height:18px}
+.chev.up{transform:rotate(180deg)}
+.rowbody{padding:10px 12px 12px;border-top:1px solid var(--line);font-size:.9rem}
+.kv{display:grid;grid-template-columns:minmax(90px,28%) 1fr;gap:4px 10px;margin-top:8px;font-size:.88rem}
+.kv .k{color:var(--mute)} .kv .v{word-break:break-all}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.cathead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cathead h2{margin:0}
+.cathead .tot{color:var(--mute);font-size:.85rem}
+.cathead .sp{margin-left:auto;display:flex;gap:6px}
+/* bars and tree */
+.bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;position:relative;flex:1}
+.bar i{display:block;height:100%;background:var(--acc);transition:width .6s}
+.bar.ind i{position:absolute;width:35%;animation:slide 1.4s ease-in-out infinite}
+.barrow{display:flex;gap:8px;align-items:center;margin-top:10px}
+.tnode{margin-left:0}
+.tnode .tnode{margin-left:22px;border-left:1px dashed var(--line);padding-left:10px}
+.trow{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:6px;cursor:pointer;font-size:.9rem}
+.trow:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.trow .tn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow .tb{width:140px;flex:none}
+.trow .ts{width:76px;flex:none;text-align:right;font-variant-numeric:tabular-nums;color:var(--mute);font-size:.85rem}
+.trow .tc{width:16px;flex:none;color:var(--mute);text-align:center}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500;font-size:.8rem}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--bad)}.neg{color:var(--ok)}
+.sub{margin:16px 0 8px;color:var(--mute);font-size:.85rem;text-transform:uppercase;letter-spacing:.04em}
+/* sticky action bar + confirm */
+#actbar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px;display:none}
+#actbar .in{max-width:860px;margin:0 auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+#ov .box{background:var(--card);border-radius:12px;padding:16px;max-width:620px;width:100%;max-height:85vh;overflow:auto}
+#ov ul{margin:8px 0;padding-left:18px;font-size:.88rem;max-height:40vh;overflow:auto}
+.hint{background:var(--soft);border-radius:10px;padding:10px 12px;font-size:.88rem;margin-top:8px}
+.empty{color:var(--mute);padding:16px 0;text-align:center}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes slide{0%{left:-35%}100%{left:100%}}
+@media (max-width:620px){.rsz{display:none}.trow .tb{width:70px}}
+@media (prefers-reduced-motion:reduce){.chev{transition:none}.bar.ind i{animation:none;left:0;width:100%;opacity:.5}.spill.active .sd{animation:none}}
+</style></head>
+<body><main>
+<div class="row" style="justify-content:space-between">
+  <h1>Desktop Cleanup</h1>
+  <span id="status" class="spill ok"><span class="sd"></span><span id="statustxt">Idle</span></span>
+</div>
+<div class="meta2"><span id="metascan">No scan yet</span><span id="metafree"></span></div>
+
+<div class="card">
+  <div class="row">
+    <button class="primary" id="btnscan" onclick="startScan()">Scan now</button>
+    <span class="small grow" id="scanmsg">Measures your user folder, known cache locations, Downloads, media folders, and duplicates. Nothing is deleted by a scan.</span>
+  </div>
+  <div class="barrow" id="scanbar" style="display:none"><div class="bar ind"><i></i></div><span class="small" id="scanprog"></span></div>
+  <details style="margin-top:10px"><summary class="small">Scan settings</summary>
+    <div style="margin-top:8px" class="small">Archive drives to compare media against (one per line). Local video files that also exist here, with the same name and size, are flagged as "Already archived".</div>
+    <textarea id="archives" placeholder="D:\Vlog Footage"></textarea>
+    <div class="actions"><button class="small" onclick="saveArchives()">Save</button></div>
+  </details>
+  <div class="stats">
+    <div class="stat"><span>Free on C</span><b id="stfree">–</b></div>
+    <div class="stat"><span>Findings</span><b id="stcount">–</b></div>
+    <div class="stat"><span>Reclaimable</span><b id="strecl">–</b></div>
+    <div class="stat"><span>Selected</span><b id="stsel">0</b></div>
+  </div>
+</div>
+
+<div class="tabs2" id="tabs">
+  <button class="on" data-t="findings">Findings<span class="nb" id="nbf"></span></button>
+  <button data-t="folders">Folders</button>
+  <button data-t="history">History</button>
+  <button data-t="claude">Claude<span class="nb" id="nbc"></span></button>
+  <button data-t="rules">Rules<span class="nb" id="nbr"></span></button>
+</div>
+
+<section id="t-findings">
+  <div class="chips" id="filters">
+    <span class="chip on" data-f="all">All</span>
+    <span class="chip" data-f="safe">Safe</span>
+    <span class="chip" data-f="review">Review</span>
+    <span class="chip" data-f="keep">Info</span>
+    <span class="chip" data-f="claude">Claude says delete</span>
+    <span class="chip" data-f="hidden">Hidden by rules</span>
+  </div>
+  <input type="text" id="search" placeholder="Filter by name or path" oninput="render()" style="margin-bottom:12px">
+  <div id="findings"><div class="empty">Run a scan to see findings.</div></div>
+</section>
+
+<section id="t-folders" style="display:none">
+  <div class="card"><h2>Largest folders</h2><div class="small">Folders over 100 MB, three levels deep. Click a row to expand. Bars are relative to the parent.</div><div id="tree" style="margin-top:8px"></div></div>
+  <div class="card"><h2>Growth since previous scan</h2><div id="growth" class="small">No previous scan.</div></div>
+</section>
+
+<section id="t-history" style="display:none">
+  <div class="card"><h2>Scans</h2><div id="snaps"></div></div>
+  <div class="card"><h2>Recycle log</h2><div class="small">Everything the app moved to the Recycle Bin. Restore from the Recycle Bin itself if you change your mind.</div><div id="undo" style="margin-top:8px"></div></div>
+</section>
+
+<section id="t-claude" style="display:none">
+  <div class="card">
+    <h2>Ask Claude about this audit</h2>
+    <div class="small" id="claudecli">Checking for the Claude Code CLI…</div>
+    <div class="hint">Runs the Claude Code CLI in headless mode on your own Claude account (plan usage, not API credits). The audit JSON goes to Claude; nothing is deleted by Claude. Its verdicts show as pills in the Findings tab.</div>
+    <textarea id="q" placeholder="Optional question, e.g. 'Which of these can I remove safely before a trip? I keep all GoPro footage on the D drive.'" style="margin-top:10px"></textarea>
+    <div class="actions"><button class="primary" id="btnask" onclick="askClaude()">Ask Claude</button><span class="small" id="claudemsg"></span></div>
+    <div class="barrow" id="claudebar" style="display:none"><div class="bar ind"><i></i></div><span class="small">Claude is reading the audit…</span></div>
+  </div>
+  <div class="card" id="claudeans" style="display:none"><h2>Answer</h2><div id="claudesum" style="white-space:pre-wrap"></div><details style="margin-top:8px"><summary class="small">Raw reply</summary><pre id="clauderaw"></pre></details></div>
+</section>
+
+<section id="t-rules" style="display:none">
+  <div class="card">
+    <h2>Standing rules</h2>
+    <div class="small">A rule matches a path prefix or a glob (<code>*.LRV</code>, <code>C:\Users\andre\Videos\vpc*</code>). <b>skip</b> hides the finding, <b>safe</b> / <b>review</b> / <b>keep</b> override the confidence.</div>
+    <div id="rules" style="margin-top:10px"></div>
+    <div class="sub">Add a rule</div>
+    <div class="row"><input type="text" id="rmatch" class="grow" placeholder="Path prefix or glob"><select id="raction" style="width:auto"><option value="skip">skip</option><option value="safe">safe</option><option value="review">review</option><option value="keep">keep</option></select></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="rnote" class="grow" placeholder="Why (shown on the finding)"><button class="small" onclick="addRule()">Add</button></div>
+  </div>
+</section>
+
+<div id="actbar"><div class="in">
+  <b id="actsum"></b><span class="small grow" id="actnote">Items go to the Recycle Bin. You can restore them from there.</span>
+  <button class="small" onclick="clearSel()">Clear</button>
+  <button class="dangerfill" onclick="confirmRecycle()">Recycle selected</button>
+</div></div>
+
+<div id="ov"><div class="box">
+  <h2>Move these to the Recycle Bin?</h2>
+  <div class="small" id="ovsum"></div>
+  <ul id="ovlist"></ul>
+  <div class="actions"><button onclick="hideOv()">Cancel</button><button class="dangerfill" id="ovgo" onclick="doRecycle()">Yes, recycle</button></div>
+  <div class="small" id="ovmsg" style="margin-top:8px"></div>
+</div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const GB = 1024**3, MB = 1024**2;
+const fmt = n => n >= GB ? (n/GB).toFixed(n >= 10*GB ? 0 : 1) + ' GB' : n >= MB ? (n/MB).toFixed(0) + ' MB' : (n/1024).toFixed(0) + ' KB';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>';
+let SCAN = null, SEL = new Set(), OPEN = new Set(), FILTER = 'all', RULES = [], CLI = null, pollT = null;
+
+async function api(path, body){ const r = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)} : {}); return r.json(); }
+
+// ---------- tabs and filters
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return;
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main > section').forEach(s => s.style.display = s.id === 't-' + b.dataset.t ? '' : 'none');
+  if (b.dataset.t === 'history') loadHistory(); });
+$('#filters').addEventListener('click', e => { const c = e.target.closest('.chip'); if(!c) return; FILTER = c.dataset.f;
+  document.querySelectorAll('#filters .chip').forEach(x => x.classList.toggle('on', x === c)); render(); });
+
+// ---------- status polling
+async function poll(){
+  const s = await api('/api/status');
+  const st = $('#status'), tx = $('#statustxt');
+  if (s.scanning){ st.className = 'spill active'; tx.textContent = 'Scanning'; $('#scanbar').style.display = ''; $('#scanprog').textContent = s.progress || ''; $('#btnscan').disabled = true; }
+  else if (s.claude_busy){ st.className = 'spill active'; tx.textContent = 'Claude thinking'; $('#scanbar').style.display = 'none'; $('#btnscan').disabled = false; }
+  else { st.className = 'spill ok'; tx.textContent = 'Idle'; $('#scanbar').style.display = 'none'; $('#btnscan').disabled = false; }
+  $('#claudebar').style.display = s.claude_busy ? '' : 'none'; $('#btnask').disabled = !!s.claude_busy;
+  $('#metafree').textContent = 'Free on C: ' + fmt(s.space.free) + ' of ' + fmt(s.space.total);
+  $('#stfree').textContent = fmt(s.space.free);
+  if (!s.scanning && !s.claude_busy && pollT){ clearInterval(pollT); pollT = null; await loadScan(); await loadClaude(); }
+  if (s.claude_exe !== CLI){ CLI = s.claude_exe; $('#claudecli').innerHTML = CLI ? 'CLI found: <code>' + esc(CLI) + '</code>' : '<span class="msg bad">Claude Code CLI not found.</span> Install it from claude.com/claude-code, or set <code>claude_path</code> in the config file.'; }
+  return s;
+}
+function startPolling(){ if (!pollT) pollT = setInterval(poll, 1500); }
+
+// ---------- scan
+async function startScan(){ const r = await api('/api/scan', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); if (!r.ok){ $('#scanmsg').textContent = r.error; return; } $('#scanmsg').textContent = 'Scanning. This takes a few minutes on a big drive.'; startPolling(); poll(); }
+async function saveArchives(){ await api('/api/config', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); $('#scanmsg').textContent = 'Archive list saved. It is used on the next scan.'; }
+async function loadScan(){
+  const r = await api('/api/scan'); SCAN = r.scan;
+  if (!SCAN){ render(); return; }
+  $('#metascan').textContent = 'Last scan ' + SCAN.when.replace('T',' ') + ' · ' + SCAN.files_seen.toLocaleString() + ' files in ' + SCAN.seconds + ' s';
+  $('#archives').value = (SCAN.config.archive_roots || []).join('\n');
+  SEL = new Set([...SEL].filter(id => SCAN.findings.some(f => f.id === id && !f.recycled)));
+  render(); renderTree(); renderGrowth();
+}
+
+// ---------- findings
+function visible(f){
+  const q = $('#search').value.trim().toLowerCase();
+  if (q && !(f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))) return false;
+  if (FILTER === 'hidden') return !!f.hidden;
+  if (f.hidden) return false;
+  if (FILTER === 'all') return true;
+  if (FILTER === 'claude') return f.claude && f.claude.verdict === 'delete';
+  return f.confidence === FILTER;
+}
+function render(){
+  const box = $('#findings');
+  if (!SCAN){ box.innerHTML = '<div class="empty">Run a scan to see findings.</div>'; $('#actbar').style.display = 'none'; return; }
+  const fs = SCAN.findings.filter(visible);
+  const live = SCAN.findings.filter(f => !f.hidden && !f.recycled);
+  $('#stcount').textContent = live.length; $('#nbf').textContent = live.length;
+  $('#strecl').textContent = fmt(live.filter(f => f.confidence !== 'keep' && f.action !== 'none').reduce((a, f) => a + f.bytes, 0));
+  $('#nbc').textContent = SCAN.findings.filter(f => f.claude).length || '';
+  const cats = {}; fs.forEach(f => (cats[f.category] = cats[f.category] || []).push(f));
+  const order = ['System','Caches and temp','Downloads','GoPro sidecars','Export versions','Duplicates','Already archived','Large files'];
+  const names = Object.keys(cats).sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
+  if (!names.length){ box.innerHTML = '<div class="empty">Nothing matches.</div>'; updateSel(); return; }
+  box.innerHTML = names.map(c => {
+    const items = cats[c].sort((a, b) => b.bytes - a.bytes);
+    const tot = items.filter(f => !f.recycled).reduce((a, f) => a + f.bytes, 0);
+    const selectable = items.filter(f => f.action === 'recycle' && !f.recycled);
+    const safe = selectable.filter(f => f.confidence === 'safe');
+    return `<div class="card"><div class="cathead"><h2>${esc(c)}</h2><span class="tot">${items.length} · ${fmt(tot)}</span><span class="sp">
+      ${safe.length ? `<button class="small" onclick="selMany('${esc(c)}','safe')">Select safe (${safe.length})</button>` : ''}
+      ${selectable.length ? `<button class="small" onclick="selMany('${esc(c)}','all')">Select all</button>` : ''}</span></div>
+      ${items.map(row).join('')}</div>`;
+  }).join('');
+  updateSel();
+}
+function row(f){
+  const open = OPEN.has(f.id), can = f.action === 'recycle' && !f.recycled;
+  const cl = f.claude ? `<span class="pill ${esc(f.claude.verdict)}" title="${esc(f.claude.reason)}">Claude: ${esc(f.claude.verdict)}</span>` : '';
+  const badge = f.recycled ? '<span class="badge">recycled</span>' : f.action === 'command' ? '<span class="badge">command</span>' : `<span class="badge ${f.confidence}">${f.confidence === 'keep' ? 'info' : f.confidence}</span>`;
+  const sub = f.kind === 'glob' ? 'LRV + THM files inside ' + f.path : f.kind === 'list' ? f.files.length + ' files in ' + f.path : f.path;
+  return `<div class="item ${f.recycled ? 'recycled' : ''}" id="${f.id}">
+    <div class="rowhead" onclick="toggle('${f.id}', event)">
+      <input type="checkbox" ${can ? '' : 'disabled'} ${SEL.has(f.id) ? 'checked' : ''} onclick="event.stopPropagation(); selOne('${f.id}', this.checked)">
+      <div class="rt"><div class="rtt"><span class="rn">${esc(f.name)}</span>${badge}${cl}${f.rule ? '<span class="badge" title="rule">rule</span>' : ''}</div><div class="rs" title="${esc(f.path)}">${esc(sub)}</div></div>
+      <span class="rsz">${fmt(f.bytes)}</span><span class="chev ${open ? 'up' : ''}">${CHEV}</span></div>
+    ${open ? body(f) : ''}</div>`;
+}
+function body(f){
+  const kv = [['Path', f.path], ['Size', fmt(f.bytes)], ['Kind', f.kind], ['Why', f.reason]];
+  if (f.command) kv.push(['Do it yourself', '<code>' + esc(f.command) + '</code>']);
+  if (f.archive_dir) kv.push(['Archive copy', f.archive_dir]);
+  if (f.duplicate_of) kv.push(['Kept copy', f.duplicate_of]);
+  if (f.newer) kv.push(['Newer export', f.newer]);
+  if (f.rule) kv.push(['Rule', f.rule]);
+  if (f.claude) kv.push(['Claude', esc(f.claude.verdict) + ' – ' + esc(f.claude.reason)]);
+  if (f.recycled) kv.push(['Recycled', f.recycled.replace('T',' ')]);
+  const files = f.kind === 'list' ? `<details style="margin-top:8px"><summary class="small">Files (${f.files.length})</summary><pre>${esc(f.files.join('\n'))}</pre></details>` : '';
+  return `<div class="rowbody"><div class="kv">${kv.map(([k, v]) => `<div class="k">${k}</div><div class="v">${k === 'Do it yourself' || k === 'Claude' ? v : esc(v)}</div>`).join('')}</div>${files}
+    <div class="actions">${f.kind !== 'bin' ? `<button class="small" onclick="openPath('${esc(f.path).replace(/\\/g,'\\\\')}')">Show in Explorer</button>` : ''}
+    <button class="small" onclick="quickRule('${esc(f.path).replace(/\\/g,'\\\\')}')">Always skip this</button></div></div>`;
+}
+function toggle(id, e){ if (e.target.tagName === 'INPUT') return; OPEN.has(id) ? OPEN.delete(id) : OPEN.add(id); render(); }
+function selOne(id, on){ on ? SEL.add(id) : SEL.delete(id); updateSel(); }
+function selMany(cat, which){ SCAN.findings.filter(f => f.category === cat && visible(f) && f.action === 'recycle' && !f.recycled && (which === 'all' || f.confidence === 'safe')).forEach(f => SEL.add(f.id)); render(); }
+function clearSel(){ SEL.clear(); render(); }
+function updateSel(){
+  const items = SCAN ? SCAN.findings.filter(f => SEL.has(f.id)) : [];
+  const tot = items.reduce((a, f) => a + f.bytes, 0);
+  $('#stsel').textContent = items.length ? items.length + ' · ' + fmt(tot) : '0';
+  $('#actbar').style.display = items.length ? '' : 'none';
+  $('#actsum').textContent = items.length + ' item' + (items.length > 1 ? 's' : '') + ', ' + fmt(tot);
+  document.querySelectorAll('.rowhead input').forEach(i => { const id = i.closest('.item').id; i.checked = SEL.has(id); });
+}
+async function openPath(p){ await api('/api/open', {path: p}); }
+async function quickRule(p){ RULES.push({match: p, action: 'skip', note: 'Skipped from the Findings tab'}); await saveRules(); }
+
+// ---------- recycle
+function confirmRecycle(){
+  const items = SCAN.findings.filter(f => SEL.has(f.id));
+  $('#ovsum').textContent = items.length + ' items, ' + fmt(items.reduce((a, f) => a + f.bytes, 0)) + '. They move to the Recycle Bin, not permanently deleted.';
+  $('#ovlist').innerHTML = items.map(f => `<li>${esc(f.name)} <span class="small">(${fmt(f.bytes)}${f.kind === 'glob' ? ', LRV/THM files' : f.kind === 'list' ? ', ' + f.files.length + ' files' : ''})</span></li>`).join('');
+  $('#ovmsg').textContent = ''; $('#ovgo').disabled = false; $('#ov').style.display = 'flex';
+}
+function hideOv(){ $('#ov').style.display = 'none'; }
+async function doRecycle(){
+  $('#ovgo').disabled = true; $('#ovmsg').textContent = 'Moving to the Recycle Bin…';
+  const r = await api('/api/recycle', {ids: [...SEL]});
+  $('#ovmsg').innerHTML = (r.done.length ? `<span class="msg ok">${r.done.length} recycled, ${fmt(r.freed)} freed.</span> ` : '') + (r.failed.length ? `<span class="msg bad">${r.failed.length} failed: ${esc(r.failed.map(x => x.id + ' ' + x.error).join(', '))}</span>` : '');
+  SEL.clear(); await loadScan(); await poll();
+  setTimeout(hideOv, r.failed.length ? 4000 : 1200);
+}
+
+// ---------- tree
+function renderTree(){
+  const box = $('#tree'); if (!SCAN || !SCAN.trees.length){ box.innerHTML = ''; return; }
+  const openT = new Set([SCAN.trees[0].path]);
+  const node = (n, parentBytes, depth) => {
+    const kids = n.children || [], has = kids.length > 0, isOpen = openT.has(n.path) || depth === 0;
+    const pct = parentBytes ? Math.round(n.bytes / parentBytes * 100) : 100;
+    return `<div class="tnode"><div class="trow" data-p="${esc(n.path)}"><span class="tc">${has ? (isOpen ? '▾' : '▸') : ''}</span><span class="tn" title="${esc(n.path)}">${esc(n.name)}</span><span class="tb"><span class="bar"><i style="width:${pct}%"></i></span></span><span class="ts">${fmt(n.bytes)}</span></div>
+      ${has && isOpen ? kids.map(k => node(k, n.bytes, depth + 1)).join('') : ''}</div>`;
+  };
+  const draw = () => { box.innerHTML = SCAN.trees.map(t => node(t, 0, 0)).join(''); };
+  box.onclick = e => { const r = e.target.closest('.trow'); if (!r) return; const p = r.dataset.p; openT.has(p) ? openT.delete(p) : openT.add(p); draw(); };
+  draw();
+}
+function renderGrowth(){
+  const g = SCAN.growth || [];
+  $('#growth').innerHTML = g.length ? '<table><tr><th>Folder</th><th class="num">Before</th><th class="num">After</th><th class="num">Change</th></tr>' + g.map(r => `<tr><td title="${esc(r.path)}">${esc(r.path)}</td><td class="num">${fmt(r.before)}</td><td class="num">${fmt(r.after)}</td><td class="num ${r.delta > 0 ? 'pos' : 'neg'}">${r.delta > 0 ? '+' : '−'}${fmt(Math.abs(r.delta))}</td></tr>`).join('') + '</table>' : 'No folder changed by more than 100 MB since the previous scan, or there is no previous scan.';
+}
+
+// ---------- history
+async function loadHistory(){
+  const h = await api('/api/history');
+  $('#snaps').innerHTML = h.snapshots.length ? '<table><tr><th>When</th><th class="num">Free on C</th><th class="num">User folder</th><th class="num">Findings</th><th class="num">Flagged</th></tr>' + h.snapshots.slice().reverse().map(s => `<tr><td>${esc(s.when.replace('T',' '))}</td><td class="num">${fmt(s.free)}</td><td class="num">${fmt(s.home_bytes)}</td><td class="num">${s.findings}</td><td class="num">${fmt(s.findings_bytes)}</td></tr>`).join('') + '</table>' : '<div class="small">No scans yet.</div>';
+  $('#undo').innerHTML = h.undo.length ? '<table><tr><th>When</th><th>Item</th><th class="num">Size</th><th>Result</th></tr>' + h.undo.map(u => `<tr><td>${esc(u.when.replace('T',' '))}</td><td title="${esc(u.path)}">${esc(u.path)}${u.count > 1 ? ' <span class="small">(' + u.count + ' files)</span>' : ''}</td><td class="num">${fmt(u.bytes)}</td><td>${u.rc === 0 ? '<span class="msg ok">recycled</span>' : '<span class="msg bad">error ' + u.rc + '</span>'}</td></tr>`).join('') + '</table>' : '<div class="small">Nothing recycled yet.</div>';
+}
+
+// ---------- claude
+async function askClaude(){ const r = await api('/api/claude', {question: $('#q').value}); $('#claudemsg').textContent = r.ok ? '' : r.error; if (r.ok){ startPolling(); poll(); } }
+async function loadClaude(){
+  const c = await api('/api/claude');
+  if (c.error){ $('#claudemsg').innerHTML = '<span class="msg bad" style="white-space:pre-wrap">' + esc(c.error) + '</span>'; }
+  if (c.last && !c.last.error){ $('#claudeans').style.display = ''; $('#claudesum').textContent = c.last.summary || ''; $('#clauderaw').textContent = c.last.raw || ''; $('#claudemsg').textContent = 'Answered ' + (c.last.when || '').replace('T',' ') + ' · ' + Object.keys(c.last.verdicts || {}).length + ' verdicts'; }
+}
+
+// ---------- rules
+async function loadRules(){ RULES = (await api('/api/rules')).rules || []; renderRules(); }
+function renderRules(){
+  $('#nbr').textContent = RULES.length || '';
+  $('#rules').innerHTML = RULES.length ? '<table><tr><th>Match</th><th>Action</th><th>Note</th><th></th></tr>' + RULES.map((r, i) => `<tr><td><code>${esc(r.match)}</code></td><td>${esc(r.action)}</td><td>${esc(r.note || '')}</td><td><button class="small danger" onclick="delRule(${i})">Remove</button></td></tr>`).join('') + '</table>' : '<div class="small">No rules yet. Use "Always skip this" on a finding, or add one below.</div>';
+}
+async function addRule(){ const m = $('#rmatch').value.trim(); if (!m) return; RULES.push({match: m, action: $('#raction').value, note: $('#rnote').value.trim()}); $('#rmatch').value = ''; $('#rnote').value = ''; await saveRules(); }
+async function delRule(i){ RULES.splice(i, 1); await saveRules(); }
+async function saveRules(){ await api('/api/rules', {rules: RULES}); renderRules(); await loadScan(); }
+
+// ---------- boot
+(async () => { await poll(); await loadRules(); await loadScan(); await loadClaude(); const s = await poll(); if (s.scanning || s.claude_busy) startPolling(); })();
+</script>
+</main></body></html>
