@@ -1,0 +1,17 @@
+{
+  "_comment": "Copy to %LOCALAPPDATA%\\DesktopCleanup\\config.json, or set these in the Setup tab. Every key is optional.",
+
+  "claude_mode": "cli",
+  "claude_path": "",
+  "anthropic_api_key": "",
+  "claude_model": "claude-opus-5-5",
+
+  "media_roots": ["C:\\Users\\me\\Videos", "C:\\Users\\me\\Downloads"],
+  "duplicate_roots": ["C:\\Users\\me\\Downloads", "C:\\Users\\me\\Videos"],
+  "archive_roots": ["D:\\Archive"],
+  "downloads_min_age_days": 60,
+  "tree_roots": ["C:\\Users\\me"],
+  "tree_depth": 3,
+
+  "setup_done": true
+}

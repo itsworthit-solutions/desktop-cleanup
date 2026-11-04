@@ -1,6 +1,7 @@
 """Desktop Cleanup: local web app for auditing and recycling files.
 
 Run:  python app.py            (opens http://127.0.0.1:8766 in your browser)
+Claude: the Setup tab chooses between the Claude Code CLI (plan usage) and an Anthropic API key.
 Pure stdlib. Binds to localhost only. Never deletes permanently: all removals go to the Recycle Bin
 through the Windows shell, and each one is written to the undo log.
 """
@@ -10,6 +11,7 @@ import ctypes
 import ctypes.wintypes as wt
 import datetime as dt
 import glob as globmod
+import importlib.util
 import json
 import os
 import shutil
@@ -39,7 +41,8 @@ STATE = {
     "progress": "",
     "scan": None,          # last scan result (dict)
     "previous": None,      # previous snapshot (dict) for growth diff
-    "claude": {"busy": False, "last": None, "error": None, "explain": {}, "explain_busy": set()},
+    "claude": {"busy": False, "last": None, "error": None, "explain": {}, "explain_busy": set(),
+               "api_messages": [], "api_system": None},
     "recycle": {"busy": False, "phase": "", "item": "", "detail": "", "files_done": 0, "files_total": 0,
                 "bytes_freed": 0, "items": [], "result": None, "cancel": False},
 }
@@ -62,9 +65,27 @@ def jsave(path, obj):
     os.replace(tmp, path)
 
 
+SCAN_KEYS = ("tree_roots", "tree_depth", "media_roots", "archive_roots", "duplicate_roots", "downloads_min_age_days")
+SETUP_KEYS = ("claude_path", "claude_mode", "anthropic_api_key", "claude_model", "setup_done")
+
+
 def load_config():
     cfg = dict(scanner.DEFAULT_CONFIG)
     cfg.update(jload(CONFIG, {}))
+    return cfg
+
+
+def scan_config():
+    """Config for a scan: scanner keys only. Never the API key."""
+    cfg = load_config()
+    return {k: cfg[k] for k in SCAN_KEYS if k in cfg}
+
+
+def public_config():
+    """Config as the page may see it: the API key is replaced by a marker."""
+    cfg = load_config()
+    if cfg.get("anthropic_api_key"):
+        cfg["anthropic_api_key"] = "set"
     return cfg
 
 
@@ -102,15 +123,71 @@ class SHFILEOPSTRUCTW(ctypes.Structure):
     ]
 
 
+RC_TOO_BIG = 1000   # app-defined: file larger than the Recycle Bin's limit for its drive
+_BIN_CAP: dict[str, int | None] = {}
+
+
+def recycle_bin_capacity(path: str) -> int | None:
+    """Max Recycle Bin size in bytes for the drive that holds path, or None when unknown."""
+    drive = os.path.splitdrive(os.path.abspath(path))[0]
+    if not drive:
+        return None
+    if drive in _BIN_CAP:
+        return _BIN_CAP[drive]
+    cap = None
+    try:
+        buf = ctypes.create_unicode_buffer(64)
+        if ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(drive + "\\", buf, 64):
+            guid = buf.value.rstrip("\\").rsplit("\\", 1)[-1]   # Volume{...}
+            guid = guid[len("Volume"):] if guid.startswith("Volume") else guid
+            import winreg
+            key = os.path.join(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume", guid)
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                mb, _ = winreg.QueryValueEx(k, "MaxCapacity")
+                nuke, _ = (0, 0)
+                try:
+                    nuke, _ = winreg.QueryValueEx(k, "NukeOnDelete")
+                except OSError:
+                    pass
+                cap = 0 if nuke else int(mb) * MB_
+    except Exception:
+        cap = None
+    _BIN_CAP[drive] = cap
+    return cap
+
+
+MB_ = 1024 ** 2
+
+
+def too_big_for_bin(paths: list[str]) -> list[str]:
+    out = []
+    for p in paths:
+        try:
+            if os.path.isfile(p):
+                cap = recycle_bin_capacity(p)
+                if cap is not None and os.path.getsize(p) > cap:
+                    out.append(p)
+        except OSError:
+            pass
+    return out
+
+
 def send_to_recycle_bin(paths: list[str]) -> int:
-    """Move paths to the Recycle Bin. Returns the shell result code (0 = ok)."""
+    """Move paths to the Recycle Bin. Returns the shell result code (0 = ok).
+    Files larger than the drive's Recycle Bin limit are never passed to the shell (Windows would delete them
+    permanently); the call recycles the rest and returns RC_TOO_BIG."""
     if not paths:
         return 0
+    big = set(too_big_for_bin(paths))
+    paths = [p for p in paths if p not in big]
+    if not paths:
+        return RC_TOO_BIG
     op = SHFILEOPSTRUCTW()
     op.wFunc = FO_DELETE
     op.pFrom = "\0".join(paths) + "\0\0"
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
-    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    return rc or (RC_TOO_BIG if big else 0)
 
 
 def expand_finding_paths(f: dict) -> list[str]:
@@ -134,6 +211,7 @@ SHELL_ERRORS = {
     0x78: ("Access denied", "Windows refused access to the source. Start the app as administrator, or use Disk Cleanup for system folders."),
     0x7C: ("Path rejected", "The Windows shell rejected the path (a protected or system folder, or an invalid name). Open it in Explorer and clean it by hand, or use Disk Cleanup."),
     0x81: ("Path too long", "The path is longer than Windows allows for this operation. Open it in Explorer and delete the deepest folders first."),
+    1000: ("Too big for the Recycle Bin", "The file is larger than the Recycle Bin's size limit for its drive, so Windows would delete it permanently instead of recycling it. The app skipped it. To recycle it anyway: right-click the Recycle Bin > Properties, raise the maximum size for that drive, then try again. Or delete it by hand in Explorer."),
     0x402: ("Unknown shell error", "The shell reported an unspecified error. Open the folder in Explorer and try there."),
 }
 
@@ -580,18 +658,12 @@ def _parse_claude_json(text: str) -> dict | None:
 
 def ask_claude(question: str, findings: list[dict], answers: list[dict] | None = None,
                resume: str | None = None) -> dict:
-    exe = find_claude()
-    if not exe:
-        return {"error": "Claude CLI not found. Install Claude Code (https://claude.com/claude-code) or set claude_path in config.json."}
     notes = load_context()
-    if answers and not resume:
-        # no session to resume: fold the answers into the prompt
-        pass
     if resume:
         prompt = "The user answered your questions:\n" + "\n".join(
             f"- Q: {a.get('text','')}\n  A: {a.get('answer','')}" for a in answers or []) + \
             "\n\nReturn the updated JSON object (summary, verdicts for every finding, remaining questions only)."
-        cmd = [exe, "-p", "--output-format", "json", "--resume", resume]
+        r = run_claude(None, prompt, resume=resume, timeout=300)
     else:
         compact = [{k: f.get(k) for k in ("id", "category", "path", "bytes", "reason", "confidence", "rule")}
                    for f in findings if not f.get("hidden") and not f.get("recycled")]
@@ -603,13 +675,80 @@ def ask_claude(question: str, findings: list[dict], answers: list[dict] | None =
         parts.append((question.strip() or "Review these findings and recommend what to recycle."))
         parts.append("Findings JSON:\n" + json.dumps(compact, indent=0))
         prompt = "\n\n".join(parts)
-        cmd = [exe, "-p", "--output-format", "json", "--system-prompt", CLAUDE_SYSTEM]
+        r = run_claude(CLAUDE_SYSTEM, prompt, resume=None, timeout=300)
+    if r.get("error"):
+        return r
+    text = r.get("text", "")
+    parsed = _parse_claude_json(text) or {}
+    verdicts = {}
+    for v in parsed.get("verdicts", []) or []:
+        if isinstance(v, dict) and v.get("id"):
+            verdicts[v["id"]] = {"verdict": v.get("verdict", "ask"), "reason": v.get("reason", "")}
+    questions = [q for q in (parsed.get("questions") or []) if isinstance(q, dict) and q.get("text")]
+    for i, q in enumerate(questions):
+        q.setdefault("id", f"q{i+1}")
+        q["options"] = [str(o) for o in (q.get("options") or [])][:4]
+        q["applies_to"] = [str(a) for a in (q.get("applies_to") or [])]
+    summary = parsed.get("summary") if parsed else text
+    return {"summary": summary or "", "verdicts": verdicts, "questions": questions, "raw": text, "exe": r.get("exe"),
+            "mode": r.get("mode"), "session_id": r.get("session_id"), "when": dt.datetime.now().isoformat(timespec="seconds")}
+
+
+CLI_LOCK = threading.Lock()
+DEFAULT_MODEL = "claude-opus-5-5"
+FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
+SETUP_PROMPT_FILE = os.path.join(HERE, "SETUP_WITH_CLAUDE.md")
+
+
+def claude_settings() -> tuple[str, str, str]:
+    """(mode, api_key, model). mode is 'cli' (Claude Code, plan usage) or 'api' (Anthropic API key)."""
+    cfg = jload(CONFIG, {})
+    mode = str(cfg.get("claude_mode") or "cli").lower()
+    if mode not in ("cli", "api"):
+        mode = "cli"
+    key = str(cfg.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY") or "")
+    model = str(cfg.get("claude_model") or DEFAULT_MODEL)
+    return mode, key, model
+
+
+def claude_status() -> dict:
+    mode, key, model = claude_settings()
+    exe = find_claude()
+    sdk = importlib.util.find_spec("anthropic") is not None
+    if mode == "api":
+        ready = bool(key) and sdk
+        hint = ("Install the SDK once: py -3 -m pip install anthropic" if not sdk else
+                "Add your Anthropic API key in Setup, or set the ANTHROPIC_API_KEY environment variable." if not key else "")
+    else:
+        ready = bool(exe)
+        hint = "" if exe else "Install Claude Code from claude.com/claude-code, sign in once with 'claude login', then reload."
+    return {"mode": mode, "exe": exe, "api_key_set": bool(key),
+            "api_key_env": bool(os.environ.get("ANTHROPIC_API_KEY")) and not jload(CONFIG, {}).get("anthropic_api_key"),
+            "sdk_installed": sdk, "model": model, "ready": ready, "hint": hint}
+
+
+def run_claude(system: str | None, prompt: str, resume: str | None = None, timeout: int = 300,
+               persist: bool = True) -> dict:
+    """One Claude turn through the configured backend.
+    Returns {"text", "session_id", "mode", "exe"} or {"error"}.
+    resume: a CLI session id, or "api" to continue the stored API conversation."""
+    mode, key, model = claude_settings()
+    if mode == "api":
+        return _run_claude_api(system, prompt, resume, timeout, persist, key, model)
+    return _run_claude_cli(system, prompt, resume, timeout)
+
+
+def _run_claude_cli(system, prompt, resume, timeout):
+    exe = find_claude()
+    if not exe:
+        return {"error": "Claude Code CLI not found. Install it from https://claude.com/claude-code, or set its path in the Setup tab."}
+    cmd = [exe, "-p", "--output-format", "json"] + (["--resume", resume] if resume else ["--system-prompt", system or ""])
     try:
         with CLI_LOCK:
             p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                               timeout=300, cwd=DATA)
+                               timeout=timeout, cwd=DATA)
     except subprocess.TimeoutExpired:
-        return {"error": "Claude did not answer within 5 minutes."}
+        return {"error": f"Claude did not answer within {timeout // 60} minutes."}
     except OSError as e:
         return {"error": f"Could not start the Claude CLI: {e}"}
     out = p.stdout.strip()
@@ -625,29 +764,71 @@ def ask_claude(question: str, findings: list[dict], answers: list[dict] | None =
             return {"error": text or "Claude returned an error."}
     except ValueError:
         text = out or p.stderr.strip() or "No answer."
-    parsed = _parse_claude_json(text) or {}
-    verdicts = {}
-    for v in parsed.get("verdicts", []) or []:
-        if isinstance(v, dict) and v.get("id"):
-            verdicts[v["id"]] = {"verdict": v.get("verdict", "ask"), "reason": v.get("reason", "")}
-    questions = [q for q in (parsed.get("questions") or []) if isinstance(q, dict) and q.get("text")]
-    for i, q in enumerate(questions):
-        q.setdefault("id", f"q{i+1}")
-        q["options"] = [str(o) for o in (q.get("options") or [])][:4]
-        q["applies_to"] = [str(a) for a in (q.get("applies_to") or [])]
-    summary = parsed.get("summary") if parsed else text
-    return {"summary": summary or "", "verdicts": verdicts, "questions": questions, "raw": text, "exe": exe,
-            "session_id": session_id, "when": dt.datetime.now().isoformat(timespec="seconds")}
+    return {"text": text, "session_id": session_id, "mode": "cli", "exe": exe}
 
 
-CLI_LOCK = threading.Lock()
+def _run_claude_api(system, prompt, resume, timeout, persist, key, model):
+    try:
+        import anthropic
+    except ImportError:
+        return {"error": "The Anthropic SDK is not installed. Run once in a terminal:\npy -3 -m pip install anthropic\nThen restart the app."}
+    if not key:
+        return {"error": "No API key. Add it in the Setup tab or set the ANTHROPIC_API_KEY environment variable."}
+    C = STATE["claude"]
+    if resume == "api" and C["api_messages"]:
+        messages = list(C["api_messages"])
+        system = C["api_system"]
+    else:
+        messages = []
+    messages.append({"role": "user", "content": prompt})
+    kwargs = {}
+    if model in FALLBACK_MODELS:
+        kwargs = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+    try:
+        client = anthropic.Anthropic(api_key=key, timeout=float(timeout), max_retries=2)
+        with CLI_LOCK:
+            resp = client.beta.messages.create(model=model, max_tokens=16000, system=system or "", messages=messages, **kwargs)
+    except anthropic.AuthenticationError:
+        return {"error": "The API key was rejected. Check it in the Setup tab (console.anthropic.com > API keys)."}
+    except anthropic.PermissionDeniedError as e:
+        return {"error": f"The API key is not allowed to do this: {e.message}"}
+    except anthropic.NotFoundError:
+        return {"error": f"Model '{model}' was not found. Change the model in the Setup tab."}
+    except anthropic.RateLimitError:
+        return {"error": "Rate limited by the API. Wait a minute and try again, or check your credit balance."}
+    except anthropic.APIStatusError as e:
+        return {"error": f"API error {e.status_code}: {e.message}"}
+    except anthropic.APIConnectionError:
+        return {"error": "Could not reach api.anthropic.com. Check the internet connection."}
+    except Exception as e:  # pragma: no cover
+        return {"error": f"Unexpected error: {e!r}"}
+    if resp.stop_reason == "refusal":
+        return {"error": "Claude declined to answer this request."}
+    text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+    if persist:
+        C["api_system"] = system
+        C["api_messages"] = messages + [{"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in resp.content]}]
+    return {"text": text, "session_id": "api", "mode": "api", "exe": None, "model": model}
+
+
+def test_claude() -> dict:
+    t0 = time.time()
+    r = run_claude("Reply with the single word OK.", "Connection test.", None, timeout=120, persist=False)
+    if r.get("error"):
+        return {"ok": False, "error": r["error"]}
+    return {"ok": True, "seconds": round(time.time() - t0, 1), "mode": r.get("mode"), "model": r.get("model"), "text": r.get("text", "")[:80]}
+
+
+def setup_prompt() -> str:
+    try:
+        with open(SETUP_PROMPT_FILE, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
 
 
 def explain_question(qid: str, text: str, applies_to: list[str], findings: list[dict], resume: str | None) -> dict:
     """Ask Claude for background on the files behind one question. Does not change verdicts."""
-    exe = find_claude()
-    if not exe:
-        return {"error": "Claude CLI not found."}
     by_id = {f["id"]: f for f in findings}
     items = [by_id[i] for i in applies_to if i in by_id]
     listing = "\n".join(f"- {f['path']} ({scanner.fmt_bytes(f['bytes'])}) [{f['category']}] {f['reason']}" for f in items[:40])
@@ -656,22 +837,12 @@ def explain_question(qid: str, text: str, applies_to: list[str], findings: list[
            "Explain in plain Markdown, max 10 short lines: what these files are, what created them, which apps use them, "
            "what happens if they are recycled, and how to tell whether they are still needed. "
            "Do not return JSON, do not change your verdicts, do not run tools.")
-    cmd = [exe, "-p", "--output-format", "json"] + (["--resume", resume] if resume else ["--system-prompt", "You are a helpful Windows storage expert."])
-    try:
-        with CLI_LOCK:
-            p = subprocess.run(cmd, input=ask, capture_output=True, text=True, encoding="utf-8", timeout=180, cwd=DATA)
-    except subprocess.TimeoutExpired:
-        return {"error": "Claude did not answer within 3 minutes."}
-    except OSError as e:
-        return {"error": f"Could not start the Claude CLI: {e}"}
-    try:
-        j = json.loads(p.stdout.strip())
-        txt = j.get("result", "")
-        if j.get("is_error"):
-            return {"error": txt or "Claude returned an error."}
-    except ValueError:
-        txt = p.stdout.strip() or p.stderr.strip() or "No answer."
-    return {"text": txt, "when": dt.datetime.now().isoformat(timespec="seconds")}
+    if resume == "api":
+        resume = None   # API mode: a one-shot question, the review conversation stays untouched
+    r = run_claude("You are a helpful Windows storage expert.", ask, resume=resume, timeout=180, persist=False)
+    if r.get("error"):
+        return r
+    return {"text": r.get("text", ""), "when": dt.datetime.now().isoformat(timespec="seconds")}
 
 
 def explain_thread(qid: str, text: str, applies_to: list[str]):
@@ -767,6 +938,7 @@ class H(BaseHTTPRequestHandler):
                 "space": scanner.drive_space(), "has_scan": STATE["scan"] is not None,
                 "scan_when": (STATE["scan"] or {}).get("when"),
                 "claude_exe": find_claude(),
+                "claude": claude_status(),
                 "explain_busy": sorted(STATE["claude"]["explain_busy"]),
             })
         elif u.path == "/api/scan":
@@ -795,7 +967,11 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/rules":
             self._json(jload(RULES, {"rules": []}))
         elif u.path == "/api/config":
-            self._json(load_config())
+            self._json(public_config())
+        elif u.path == "/api/setup":
+            cfg = jload(CONFIG, {})
+            self._json({"status": claude_status(), "config": public_config(), "first_run": not cfg.get("setup_done"),
+                        "prompt": setup_prompt(), "data_dir": DATA})
         elif u.path == "/api/claude":
             c = dict(STATE["claude"])
             c["explain_busy"] = sorted(c["explain_busy"])
@@ -816,7 +992,7 @@ class H(BaseHTTPRequestHandler):
             if STATE["scanning"]:
                 self._json({"ok": False, "error": "A scan is already running."})
                 return
-            cfg = load_config()
+            cfg = scan_config()
             if b.get("archive_roots") is not None:
                 cfg["archive_roots"] = [p for p in b["archive_roots"] if p]
                 saved = jload(CONFIG, {})
@@ -856,11 +1032,28 @@ class H(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif u.path == "/api/config":
             saved = jload(CONFIG, {})
-            for k in ("tree_roots", "media_roots", "archive_roots", "duplicate_roots", "downloads_min_age_days", "claude_path"):
-                if k in b:
-                    saved[k] = b[k]
+            for k in SCAN_KEYS + SETUP_KEYS:
+                if k not in b:
+                    continue
+                v = b[k]
+                if k == "claude_mode":
+                    v = "api" if str(v).lower() == "api" else "cli"
+                if k in ("claude_path", "claude_model", "anthropic_api_key") and not str(v or "").strip():
+                    saved.pop(k, None)      # empty field = back to the default / env var
+                    continue
+                if k == "downloads_min_age_days":
+                    try:
+                        v = max(0, int(v))
+                    except (TypeError, ValueError):
+                        continue
+                saved[k] = v
             jsave(CONFIG, saved)
-            self._json({"ok": True, "config": load_config()})
+            self._json({"ok": True, "config": public_config(), "status": claude_status()})
+        elif u.path == "/api/claude/test":
+            if STATE["claude"]["busy"]:
+                self._json({"ok": False, "error": "Claude is busy with a review. Try again in a moment."})
+                return
+            self._json(test_claude())
         elif u.path == "/api/claude":
             if STATE["claude"]["busy"]:
                 self._json({"ok": False, "error": "Claude is already thinking."})
@@ -915,6 +1108,9 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     url = f"http://127.0.0.1:{PORT}/"
     print(f"Desktop Cleanup at {url}  (data in {DATA})")
+    st = claude_status()
+    if not st["ready"]:
+        print("Claude is not connected yet: " + st["hint"] + "  (see the Setup tab)")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

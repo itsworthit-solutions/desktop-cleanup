@@ -145,7 +145,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   <div class="barrow" id="scanbar" style="display:none"><div class="bar ind"><i></i></div><span class="small" id="scanprog"></span></div>
   <details style="margin-top:10px"><summary class="small">Scan settings</summary>
     <div style="margin-top:8px" class="small">Archive drives to compare media against (one per line). Local video files that also exist here, with the same name and size, are flagged as "Already archived".</div>
-    <textarea id="archives" placeholder="D:\Vlog Footage"></textarea>
+    <textarea id="archives" placeholder="D:\Archive"></textarea>
     <div class="actions"><button class="small" onclick="saveArchives()">Save</button></div>
   </details>
   <div class="stats">
@@ -162,7 +162,53 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   <button data-t="manual">Manual steps<span class="nb" id="nbm"></span></button>
   <button data-t="history">History</button>
   <button data-t="rules">Rules<span class="nb" id="nbr"></span></button>
+  <button data-t="setup">Setup<span class="nb" id="nbs"></span></button>
 </div>
+
+<section id="t-setup" style="display:none">
+  <div class="card" id="firstrun" style="display:none;border-color:var(--acc)">
+    <div class="row" style="justify-content:space-between"><b>Welcome</b><button class="small" onclick="finishSetup()">Done, show findings</button></div>
+    <div class="small" style="margin-top:4px">Two things to set: how the app reaches Claude, and which folders it scans. Both can be changed later. Prefer to hand this over? Copy the setup prompt at the bottom of this page into Claude Code and it will walk you through it.</div>
+  </div>
+  <div class="card">
+    <h2>Claude connection</h2>
+    <div class="small" id="sustatus"></div>
+    <div class="sub">How to connect</div>
+    <div><label class="chk"><input type="radio" name="cmode" value="cli" onchange="modeUI()"> <span><b>Claude Code CLI</b> &middot; uses your Claude subscription (Pro or Max), no API key. Recommended.</span></label></div>
+    <div style="margin-top:6px"><label class="chk"><input type="radio" name="cmode" value="api" onchange="modeUI()"> <span><b>Anthropic API key</b> &middot; pay per use from console.anthropic.com. Needs the Python SDK.</span></label></div>
+    <div id="su-cli" style="margin-top:10px">
+      <div class="kv"><span class="k">CLI found</span><span class="v" id="suexe">&ndash;</span></div>
+      <div class="small" style="margin-top:6px">Not installed? Get Claude Code from <a href="https://claude.com/claude-code" target="_blank" rel="noopener">claude.com/claude-code</a>, sign in once in a terminal with <code>claude login</code>, then reload this page. If the CLI lives somewhere unusual, paste its full path:</div>
+      <input type="text" id="supath" placeholder="Optional: full path to claude.exe" style="margin-top:6px">
+    </div>
+    <div id="su-api" style="display:none;margin-top:10px">
+      <div class="kv"><span class="k">SDK installed</span><span class="v" id="susdk">&ndash;</span><span class="k">API key</span><span class="v" id="sukey">&ndash;</span></div>
+      <input type="password" id="suapikey" placeholder="sk-ant-... (saved only in your local config file; leave empty to keep the current key or ANTHROPIC_API_KEY)" style="margin-top:6px" autocomplete="off">
+      <input type="text" id="sumodel" placeholder="Model (default claude-opus-5-5; claude-sonnet-5-5 is cheaper)" style="margin-top:6px">
+    </div>
+    <div class="actions"><button class="primary" onclick="saveSetup()">Save</button><button id="btntest" onclick="testClaude()">Test connection</button><span class="spin" id="testspin"></span><span class="small" id="sumsg"></span></div>
+  </div>
+  <div class="card">
+    <h2>What to scan</h2>
+    <div class="small">One path per line. The defaults are your Videos and Downloads folders. The size tree always covers your user folder.</div>
+    <div class="sub">Media folders (sidecar files, export versions, archived copies)</div><textarea id="sumedia"></textarea>
+    <div class="sub">Duplicate search folders</div><textarea id="sudup"></textarea>
+    <div class="sub">Archive drives (local videos that also exist here count as "already archived")</div><textarea id="suarch" placeholder="D:\Archive"></textarea>
+    <div class="sub">Flag Downloads older than (days)</div><input type="number" id="suage" style="width:120px" min="0">
+    <div class="actions"><button class="primary" onclick="saveScan()">Save</button><span class="small" id="sumsg2"></span></div>
+  </div>
+  <div class="card">
+    <h2>Let Claude set it up for you</h2>
+    <div class="small">Copy this prompt into Claude Code (or another Claude agent that can use your computer). It installs what is missing, signs in, and fills in this page by asking you a few questions.</div>
+    <div class="actions"><button onclick="copyPrompt()">Copy setup prompt</button><span class="small" id="sumsg3"></span></div>
+    <details style="margin-top:8px"><summary class="small">Show the prompt</summary><pre id="suprompt"></pre></details>
+  </div>
+  <div class="card">
+    <h2>About</h2>
+    <div class="small">Desktop Cleanup is free and open source (MIT), made and maintained by Andrew Joji for as long as he uses it, with no warranty. Everything stays on your PC; the only outside call is the one to Claude. Bugs and ideas go to <a href="https://github.com/AndrewJoji/desktop-cleanup" target="_blank" rel="noopener">GitHub</a>. If it freed some space for you, you are welcome to <a href="https://buymeacoffee.com/andrewjoji" target="_blank" rel="noopener">buy me a coffee</a>.</div>
+    <div class="small" style="margin-top:6px">Data folder: <code id="sudata"></code></div>
+  </div>
+</section>
 
 <section id="t-manual" style="display:none">
   <div class="card">
@@ -175,8 +221,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 <section id="t-findings">
   <div class="card" id="claudecard">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Claude review</h2><span class="small" id="claudecli"></span></div>
-    <div class="small" style="margin-top:4px">Sends the findings to Claude Code on your own account (plan usage, not API credits). Claude only recommends; nothing is deleted by it. Verdicts show on each finding. When Claude needs context it asks below, and your answers are remembered for the next audit.</div>
-    <textarea id="q" placeholder="Optional: anything Claude should know, e.g. 'The Vlog Footage folder is my working copy for editing.'" style="margin-top:10px;min-height:56px"></textarea>
+    <div class="small" style="margin-top:4px">Sends the findings to Claude through the connection chosen in Setup: the Claude Code CLI on your own subscription, or an Anthropic API key. Claude only recommends; nothing is deleted by it. Verdicts show on each finding. When Claude needs context it asks below, and your answers are remembered for the next audit.</div>
+    <textarea id="q" placeholder="Optional: anything Claude should know, e.g. 'The Projects folder is my working copy; the D drive is the archive.'" style="margin-top:10px;min-height:56px"></textarea>
     <div class="actions"><button class="primary" id="btnask" onclick="askClaude()">Ask Claude</button><span class="spin" id="askspin"></span><span class="small" id="claudemsg"></span></div>
     <div id="claudeout" style="display:none">
       <div class="verd" id="verdsum"></div>
@@ -217,11 +263,11 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
     <h2>Context notes for Claude</h2>
     <div class="small">Facts Claude gets with every review. Your answers to its questions land here. Edit or remove them any time.</div>
     <div id="notes" style="margin-top:10px"></div>
-    <div class="row" style="margin-top:8px"><input type="text" id="nnew" class="grow" placeholder="e.g. The Vlog Footage folder is my working copy; D is the archive."><button class="small" onclick="addNote()">Add</button></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="nnew" class="grow" placeholder="e.g. The Projects folder is my working copy; the D drive is the archive."><button class="small" onclick="addNote()">Add</button></div>
   </div>
   <div class="card">
     <h2>Standing rules</h2>
-    <div class="small">A rule matches a path prefix or a glob (<code>*.LRV</code>, <code>C:\Users\andre\Videos\vpc*</code>). <b>skip</b> hides the finding, <b>safe</b> / <b>review</b> / <b>keep</b> override the confidence.</div>
+    <div class="small">A rule matches a path prefix or a glob (<code>*.LRV</code>, <code>C:\Users\me\Videos\old-*</code>). <b>skip</b> hides the finding, <b>safe</b> / <b>review</b> / <b>keep</b> override the confidence.</div>
     <div id="rules" style="margin-top:10px"></div>
     <div class="sub">Add a rule</div>
     <div class="row"><input type="text" id="rmatch" class="grow" placeholder="Path prefix or glob"><select id="raction" style="width:auto"><option value="skip">skip</option><option value="safe">safe</option><option value="review">review</option><option value="keep">keep</option></select></div>
@@ -254,10 +300,11 @@ let SCAN = null, SEL = new Set(), OPEN = new Set(), FILTER = 'all', RULES = [], 
 async function api(path, body){ const r = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)} : {}); return r.json(); }
 
 // ---------- tabs and filters
-$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return;
-  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('main > section').forEach(s => s.style.display = s.id === 't-' + b.dataset.t ? '' : 'none');
-  if (b.dataset.t === 'history') loadHistory(); if (b.dataset.t === 'manual') loadManual(); });
+function showTab(t){
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.t === t));
+  document.querySelectorAll('main > section').forEach(s => s.style.display = s.id === 't-' + t ? '' : 'none');
+  if (t === 'history') loadHistory(); if (t === 'manual') loadManual(); if (t === 'setup') loadSetup(); }
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; showTab(b.dataset.t); });
 $('#filters').addEventListener('click', e => { const c = e.target.closest('.chip'); if(!c) return; FILTER = c.dataset.f;
   document.querySelectorAll('#filters .chip').forEach(x => x.classList.toggle('on', x === c)); render(); });
 
@@ -277,7 +324,11 @@ async function poll(){
   $('#stfree').textContent = fmt(s.space.free);
   if (!s.scanning && !s.claude_busy && !explaining && pollT){ clearInterval(pollT); pollT = null; if (WAS_SCANNING){ WAS_SCANNING = false; $('#scanmsg').textContent = 'Scan complete.'; } await loadScan(); await loadClaude(); }
   if (s.scanning) WAS_SCANNING = true;
-  if (s.claude_exe !== CLI){ CLI = s.claude_exe; $('#claudecli').innerHTML = CLI ? '<span class="msg ok">CLI ready</span>' : '<span class="msg bad">Claude Code CLI not found</span>'; $('#claudecli').title = CLI || 'Install Claude Code from claude.com/claude-code, or set claude_path in the config file.'; }
+  const cs = s.claude || {}, ck = JSON.stringify(cs);
+  if (ck !== CLI){ CLI = ck;
+    $('#claudecli').innerHTML = cs.ready ? '<span class="msg ok">' + (cs.mode === 'api' ? 'API ready &middot; ' + esc(cs.model) : 'CLI ready') + '</span>'
+                                         : '<span class="msg bad">Not connected</span> &middot; <a href="#" onclick="showTab(\'setup\');return false">Set up</a>';
+    $('#claudecli').title = cs.exe || cs.hint || ''; $('#nbs').textContent = cs.ready ? '' : '!'; }
   return s;
 }
 function startPolling(){ if (!pollT) pollT = setInterval(poll, 1500); }
@@ -567,7 +618,48 @@ async function addRule(){ const m = $('#rmatch').value.trim(); if (!m) return; R
 async function delRule(i){ RULES.splice(i, 1); await saveRules(); }
 async function saveRules(){ await api('/api/rules', {rules: RULES}); renderRules(); await loadScan(); }
 
+// ---------- setup
+let SETUP = null;
+async function loadSetup(){
+  SETUP = await api('/api/setup'); const st = SETUP.status || {}, c = SETUP.config || {};
+  $('#firstrun').style.display = SETUP.first_run ? '' : 'none';
+  document.querySelectorAll('input[name=cmode]').forEach(r => r.checked = r.value === st.mode);
+  $('#suexe').innerHTML = st.exe ? '<span class="msg ok">' + esc(st.exe) + '</span>' : '<span class="msg bad">not found</span>';
+  $('#supath').value = c.claude_path || '';
+  $('#susdk').innerHTML = st.sdk_installed ? '<span class="msg ok">yes</span>' : '<span class="msg bad">no</span> &middot; run <code>py -3 -m pip install anthropic</code> then restart the app';
+  $('#sukey').innerHTML = st.api_key_set ? '<span class="msg ok">set' + (st.api_key_env ? ' (from ANTHROPIC_API_KEY)' : '') + '</span>' : '<span class="msg bad">missing</span>';
+  $('#sumodel').value = c.claude_model || '';
+  $('#sustatus').innerHTML = st.ready ? '<span class="msg ok">Connected: ' + (st.mode === 'api' ? 'Anthropic API, model ' + esc(st.model) : 'Claude Code CLI') + '</span>' : '<span class="msg bad">Not connected.</span> ' + esc(st.hint || '');
+  $('#sumedia').value = (c.media_roots || []).join('\n'); $('#sudup').value = (c.duplicate_roots || []).join('\n');
+  $('#suarch').value = (c.archive_roots || []).join('\n'); $('#suage').value = c.downloads_min_age_days ?? 60;
+  $('#suprompt').textContent = SETUP.prompt || 'SETUP_WITH_CLAUDE.md is missing next to app.py.'; $('#sudata').textContent = SETUP.data_dir || '';
+  $('#nbs').textContent = st.ready ? '' : '!'; modeUI(); return SETUP;
+}
+function modeUI(){ const m = (document.querySelector('input[name=cmode]:checked') || {}).value || 'cli'; $('#su-cli').style.display = m === 'cli' ? '' : 'none'; $('#su-api').style.display = m === 'api' ? '' : 'none'; }
+async function saveSetup(){
+  const m = (document.querySelector('input[name=cmode]:checked') || {}).value || 'cli';
+  const body = {claude_mode: m, claude_path: $('#supath').value.trim(), claude_model: $('#sumodel').value.trim(), setup_done: true};
+  const k = $('#suapikey').value.trim(); if (k) body.anthropic_api_key = k;
+  const r = await api('/api/config', body); $('#suapikey').value = '';
+  $('#sumsg').textContent = r.ok ? 'Saved.' : (r.error || 'Failed.'); await loadSetup(); await poll();
+}
+async function testClaude(){
+  $('#btntest').disabled = true; $('#testspin').classList.add('on'); $('#sumsg').textContent = 'Asking Claude to say OK...';
+  const r = await api('/api/claude/test', {}); $('#testspin').classList.remove('on'); $('#btntest').disabled = false;
+  $('#sumsg').innerHTML = r.ok ? '<span class="msg ok">Claude answered in ' + r.seconds + ' s' + (r.mode === 'api' ? ' (' + esc(r.model) + ')' : '') + '.</span>'
+                               : '<span class="msg bad" style="white-space:pre-wrap">' + esc(r.error) + '</span>';
+}
+async function saveScan(){
+  const L = id => $(id).value.split('\n').map(s => s.trim()).filter(Boolean);
+  const r = await api('/api/config', {media_roots: L('#sumedia'), duplicate_roots: L('#sudup'), archive_roots: L('#suarch'), downloads_min_age_days: parseInt($('#suage').value) || 0, setup_done: true});
+  $('#sumsg2').textContent = r.ok ? 'Saved. Used on the next scan.' : (r.error || 'Failed.'); $('#archives').value = L('#suarch').join('\n');
+}
+async function copyPrompt(){ try { await navigator.clipboard.writeText(SETUP.prompt || ''); $('#sumsg3').textContent = 'Copied. Paste it into Claude Code.'; } catch (e){ $('#sumsg3').textContent = 'Could not copy. Open "Show the prompt" and copy it by hand.'; } }
+async function finishSetup(){ await api('/api/config', {setup_done: true}); $('#firstrun').style.display = 'none'; showTab('findings'); }
+
 // ---------- boot
-(async () => { await poll(); await loadRules(); await loadNotes(); await loadScan(); await loadClaude(); const s = await poll(); if (s.scanning || s.claude_busy) startPolling(); })();
+(async () => { await poll(); await loadRules(); await loadNotes(); await loadScan(); await loadClaude();
+  const su = await loadSetup(); if (su.first_run || !(su.status || {}).ready) showTab('setup');
+  const s = await poll(); if (s.scanning || s.claude_busy) startPolling(); })();
 </script>
 </main></body></html>
