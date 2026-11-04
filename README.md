@@ -41,8 +41,11 @@ A rule is a path prefix or a glob, with an action: `skip` hides the finding, `sa
 
 ## Claude
 
-The Claude tab sends the current findings to the Claude Code CLI in headless mode (`claude -p`) and shows the answer.
-It uses your Claude account (plan usage), not API credits. Claude's verdicts appear as pills on the findings.
+The Claude review card at the top of the Findings tab sends the current findings to the Claude Code CLI in headless mode
+(`claude -p`) and shows the answer as Markdown. It uses your Claude account (plan usage), not API credits.
+Claude returns a verdict per finding (safe to recycle / keep / needs your answer), shown as pills on the rows, and a
+"Select everything Claude says delete" button. When it needs context it asks multiple-choice questions; your answers go
+back to the same CLI session (`--resume`) and, by default, are saved as context notes (Rules tab) that every later review receives.
 
 The app looks for `claude` on the PATH, then for the copy bundled with the Claude desktop app, then `~/.local/bin/claude.exe`.
 If the CLI reports "Not logged in", run the login once in a terminal (the Claude tab shows the exact command), then ask again.
