@@ -123,35 +123,261 @@ def expand_finding_paths(f: dict) -> list[str]:
     return [f["path"]]
 
 
+SHELL_ERRORS = {
+    2: ("Already gone", "The file or folder no longer exists. Run a new scan."),
+    3: ("Already gone", "The folder no longer exists. Run a new scan."),
+    5: ("Access denied", "Windows refused. It is a system folder or owned by another user. Start the app as administrator (right-click run.cmd > Run as administrator), or use Windows Disk Cleanup for system folders."),
+    32: ("File in use", "A running program holds the file open. Close the app that uses it (browser, Explorer, Adobe, Zoom) and try again. Files that were free were recycled; locked ones were skipped."),
+    0x75: ("Cancelled", "The operation was cancelled."),
+    0x78: ("Access denied", "Windows refused access to the source. Start the app as administrator, or use Disk Cleanup for system folders."),
+    0x7C: ("Path rejected", "The Windows shell rejected the path (a protected or system folder, or an invalid name). Open it in Explorer and clean it by hand, or use Disk Cleanup."),
+    0x81: ("Path too long", "The path is longer than Windows allows for this operation. Open it in Explorer and delete the deepest folders first."),
+    0x402: ("Unknown shell error", "The shell reported an unspecified error. Open the folder in Explorer and try there."),
+}
+
+
+def explain_rc(rc: int) -> dict:
+    title, hint = SHELL_ERRORS.get(rc, ("Shell error %d" % rc, "Open the folder in Explorer and try there. If it is a system folder, use Disk Cleanup."))
+    return {"code": rc, "title": title, "hint": hint}
+
+
+def is_locked(p: str) -> bool:
+    """True when another process holds the file open (or it is read-only for us)."""
+    try:
+        fd = os.open(p, os.O_RDWR)
+        os.close(fd)
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def recycle_contents(folder: str) -> dict:
+    """Recycle every file inside a folder, one directory at a time, skipping locked files.
+    Empty subfolders are removed afterwards. The folder itself stays (apps expect it)."""
+    ok = fail = 0
+    last_rc = 0
+    freed = 0
+    locked = []
+    for dp, dn, fn in os.walk(folder, topdown=False):
+        files = []
+        for f in fn:
+            p = os.path.join(dp, f)
+            try:
+                freed_candidate = os.stat(p).st_size
+            except OSError:
+                continue
+            files.append((p, freed_candidate))
+        for i in range(0, len(files), 200):
+            chunk = files[i:i + 200]
+            rc = send_to_recycle_bin([p for p, _ in chunk])
+            if rc == 0:
+                ok += len(chunk)
+                freed += sum(s for _, s in chunk)
+                continue
+            # retry one by one to isolate locked files
+            for p, s in chunk:
+                if not os.path.exists(p):
+                    ok += 1
+                    freed += s
+                    continue
+                r1 = send_to_recycle_bin([p])
+                if r1 == 0 and not os.path.exists(p):
+                    ok += 1
+                    freed += s
+                else:
+                    fail += 1
+                    last_rc = r1 or rc
+                    if is_locked(p):
+                        last_rc = 32          # a sharing violation explains it better than the shell's generic code
+                    if len(locked) < 8:
+                        locked.append(p)
+        for d in dn:
+            try:
+                os.rmdir(os.path.join(dp, d))
+            except OSError:
+                pass
+    return {"ok": ok, "fail": fail, "rc": last_rc, "freed": freed, "locked": locked}
+
+
+CONTENT_CATEGORIES = {"Caches and temp"}
+
+
 def recycle_findings(ids: list[str]) -> dict:
     scan = STATE["scan"] or {}
     by_id = {f["id"]: f for f in scan.get("findings", [])}
     done, failed, freed = [], [], 0
+    partial = []
     for fid in ids:
         f = by_id.get(fid)
         if not f or f.get("action") != "recycle" or f.get("kind") == "bin":
-            failed.append({"id": fid, "error": "not recyclable"})
+            failed.append({"id": fid, "name": f["name"] if f else fid, "path": f["path"] if f else "", "error": "not recyclable",
+                           "title": "Not recyclable", "hint": "This item is a manual step or information only."})
+            continue
+        if f.get("kind") == "dir" and f.get("category") in CONTENT_CATEGORIES and os.path.isdir(f["path"]):
+            r = recycle_contents(f["path"])
+            rec = {"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
+                   "path": f["path"], "bytes": r["freed"], "count": r["ok"], "skipped": r["fail"], "rc": r["rc"]}
+            with open(UNDO, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec) + "\n")
+            freed += r["freed"]
+            if r["ok"] and not r["fail"]:
+                f["recycled"] = rec["when"]
+                done.append(fid)
+            elif r["ok"]:
+                f["bytes"] = max(0, f["bytes"] - r["freed"])
+                f["partial"] = f"{r['ok']} files recycled, {r['fail']} skipped"
+                e = explain_rc(r["rc"])
+                partial.append({"id": fid, "name": f["name"], "path": f["path"], "ok": r["ok"], "fail": r["fail"],
+                                "freed": r["freed"], "locked": r["locked"], **e})
+            else:
+                e = explain_rc(r["rc"])
+                failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": f"shell error {r['rc']}", "locked": r["locked"], **e})
             continue
         paths = [p for p in expand_finding_paths(f) if os.path.exists(p)]
         if not paths:
-            failed.append({"id": fid, "error": "already gone"})
+            failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": "already gone", **explain_rc(2)})
             continue
         rc = send_to_recycle_bin(paths)
         rec = {"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
                "path": f["path"], "bytes": f["bytes"], "count": len(paths), "rc": rc}
         with open(UNDO, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec) + "\n")
-        if rc == 0:
+        if rc == 0 and not any(os.path.exists(p) for p in paths):
             f["recycled"] = rec["when"]
             freed += f["bytes"]
             done.append(fid)
         else:
-            failed.append({"id": fid, "error": f"shell error {rc}"})
+            failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": f"shell error {rc}", **explain_rc(rc or 0x402)})
     if STATE["scan"]:
         files = snapshots()
         if files:
             jsave(files[-1], STATE["scan"])
-    return {"done": done, "failed": failed, "freed": freed, "space": scanner.drive_space()}
+    return {"done": done, "failed": failed, "partial": partial, "freed": freed, "space": scanner.drive_space()}
+
+
+# ---------------------------------------------------------------- manual steps
+
+def process_running(*names: str) -> list[str]:
+    try:
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=15).stdout.lower()
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [n for n in names if f'"{n.lower()}"' in out]
+
+
+def run_elevated(exe: str, args: str) -> bool:
+    """Launch with a UAC prompt. Returns True when the prompt was accepted and the process started."""
+    r = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args, None, 1)
+    return int(r) > 32
+
+
+def empty_recycle_bin() -> int:
+    SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND = 1, 2, 4
+    return int(ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND))
+
+
+def manual_items() -> list[dict]:
+    """Manual-step findings with a computed state and the buttons the page should show."""
+    scan = STATE["scan"] or {}
+    out = []
+    browsers = process_running("chrome.exe", "msedge.exe", "firefox.exe")
+    for f in scan.get("findings", []):
+        if f.get("action") != "command" or f.get("recycled"):
+            continue
+        it = {"id": f["id"], "name": f["name"], "path": f["path"], "bytes": f["bytes"], "reason": f["reason"],
+              "command": f.get("command"), "claude": f.get("claude"), "buttons": [], "state": ""}
+        p = f["path"].lower()
+        if f.get("kind") == "bin":
+            n, items = scanner.recycle_bin_size()
+            it["bytes"] = n
+            it["state"] = f"{items} items, {scanner.fmt_bytes(n)}" if n else "Empty"
+            it["buttons"] = [{"op": "open_bin", "label": "Open Recycle Bin"},
+                             {"op": "empty_bin", "label": "Empty Recycle Bin (permanent)", "danger": True, "confirm": "This deletes everything in the Recycle Bin for good. Continue?"}]
+        elif "google\\chrome" in p or "microsoft\\edge" in p:
+            running = "chrome.exe" in browsers if "chrome" in p else "msedge.exe" in browsers
+            it["state"] = "Browser is open: close it first, or clear from its settings" if running else "Browser is closed: the app can recycle this now"
+            it["buttons"] = [{"op": "open_clear", "label": "Open the browser's Delete browsing data page"}]
+            it["buttons"].append({"op": "recycle_if_closed", "label": "Recycle now (browser closed)", "primary": not running, "disabled": running})
+        elif p.endswith("hiberfil.sys"):
+            en = scanner.hibernate_enabled()
+            it["state"] = "Hibernation is off; the file goes at the next restart" if en is False else "Hibernation is on"
+            it["buttons"] = [{"op": "hibernate_off", "label": "Turn hibernation off (asks for admin)", "primary": en is not False, "disabled": en is False},
+                             {"op": "restart_hint", "label": "I restarted; check again"}]
+        elif "windows.old" in p or "softwaredistribution" in p:
+            it["state"] = "System folder: Windows Disk Cleanup handles it"
+            it["buttons"] = [{"op": "cleanmgr", "label": "Open Disk Cleanup (asks for admin)", "primary": True}]
+        else:
+            it["buttons"] = [{"op": "explorer", "label": "Show in Explorer"}]
+        out.append(it)
+    return out
+
+
+def manual_run(fid: str, op: str) -> dict:
+    scan = STATE["scan"] or {}
+    f = next((x for x in scan.get("findings", []) if x["id"] == fid), None)
+    if not f:
+        return {"ok": False, "error": "Unknown item. Run a scan."}
+    if op == "open_bin":
+        subprocess.Popen(["explorer", "shell:RecycleBinFolder"])
+        return {"ok": True, "message": "Opened the Recycle Bin."}
+    if op == "empty_bin":
+        before, items = scanner.recycle_bin_size()
+        rc = empty_recycle_bin()
+        after, _ = scanner.recycle_bin_size()
+        if rc == 0 or after < before:
+            with open(UNDO, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": "System",
+                                     "path": "Recycle Bin (emptied, permanent)", "bytes": before - after, "count": items, "rc": 0}) + "\n")
+            f["recycled"] = dt.datetime.now().isoformat(timespec="seconds")
+            return {"ok": True, "message": f"Emptied the Recycle Bin: {scanner.fmt_bytes(before - after)} freed.", "freed": before - after}
+        return {"ok": False, "error": f"Windows refused (code {rc}). Open the Recycle Bin and empty it there."}
+    if op == "open_clear":
+        p = f["path"].lower()
+        if "msedge" in p or "microsoft\\edge" in p:
+            subprocess.Popen(["cmd", "/c", "start", "", "msedge", "edge://settings/clearBrowserData"])
+        else:
+            subprocess.Popen(["cmd", "/c", "start", "", "chrome", "chrome://settings/clearBrowserData"])
+        return {"ok": True, "message": "Opened the Delete browsing data page. Pick 'All time', tick only 'Cached images and files', then delete."}
+    if op == "recycle_if_closed":
+        p = f["path"].lower()
+        exe = "msedge.exe" if ("msedge" in p or "microsoft\\edge" in p) else "chrome.exe"
+        if process_running(exe):
+            return {"ok": False, "error": f"{exe} is still running. Close every window (check the tray too) and click again."}
+        r = recycle_contents(f["path"])
+        with open(UNDO, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
+                                 "path": f["path"], "bytes": r["freed"], "count": r["ok"], "skipped": r["fail"], "rc": r["rc"]}) + "\n")
+        if r["ok"]:
+            f["recycled"] = dt.datetime.now().isoformat(timespec="seconds")
+        return {"ok": r["ok"] > 0, "message": f"{r['ok']} files recycled ({scanner.fmt_bytes(r['freed'])}), {r['fail']} skipped.", "freed": r["freed"],
+                "error": None if r["ok"] else explain_rc(r["rc"])["hint"]}
+    if op == "hibernate_off":
+        started = run_elevated("powercfg.exe", "/h off")
+        if not started:
+            return {"ok": False, "error": "The admin prompt was declined or failed. Run 'powercfg /h off' in an administrator terminal."}
+        time.sleep(2)
+        en = scanner.hibernate_enabled()
+        gone = not os.path.exists("C:\\hiberfil.sys")
+        if gone:
+            f["recycled"] = dt.datetime.now().isoformat(timespec="seconds")
+        return {"ok": True, "message": "Hibernation is off." + (" The file is gone." if gone else " The file disappears at the next restart.") if en is False
+                else "Command sent. Click 'check again' in a moment."}
+    if op == "restart_hint":
+        gone = not os.path.exists("C:\\hiberfil.sys")
+        if gone:
+            f["recycled"] = dt.datetime.now().isoformat(timespec="seconds")
+            return {"ok": True, "message": "hiberfil.sys is gone."}
+        return {"ok": False, "error": "hiberfil.sys is still there. Restart Windows, then check again. If it stays, run 'powercfg /h off' in an administrator terminal."}
+    if op == "cleanmgr":
+        started = run_elevated("cleanmgr.exe", "/d C:")
+        return {"ok": started, "message": "Disk Cleanup opened. Tick 'Windows Update Cleanup' and 'Previous Windows installation(s)'." if started
+                else None, "error": None if started else "The admin prompt was declined."}
+    if op == "explorer":
+        subprocess.Popen(["explorer", f["path"]] if os.path.isdir(f["path"]) else ["explorer", "/select,", f["path"]])
+        return {"ok": True, "message": "Opened in Explorer."}
+    return {"ok": False, "error": "Unknown action."}
 
 
 # ---------------------------------------------------------------- scan thread
@@ -465,6 +691,8 @@ class H(BaseHTTPRequestHandler):
             self._json(c)
         elif u.path == "/api/context":
             self._json({"notes": load_context()})
+        elif u.path == "/api/manual":
+            self._json({"items": manual_items()})
         else:
             self._json({"error": "not found"}, 404)
 
@@ -524,6 +752,14 @@ class H(BaseHTTPRequestHandler):
             answers = [a for a in (b.get("answers") or []) if isinstance(a, dict)]
             threading.Thread(target=claude_thread, args=(b.get("question", ""), answers, bool(b.get("save_notes", True))), daemon=True).start()
             self._json({"ok": True})
+        elif u.path == "/api/manual":
+            res = manual_run(str(b.get("id", "")), str(b.get("op", "")))
+            if STATE["scan"]:
+                files = snapshots()
+                if files:
+                    jsave(files[-1], STATE["scan"])
+            res["space"] = scanner.drive_space()
+            self._json(res)
         elif u.path == "/api/explain":
             qid, text = str(b.get("qid", "")), str(b.get("text", ""))
             if not qid or not text:

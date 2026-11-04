@@ -159,9 +159,18 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 <div class="tabs2" id="tabs">
   <button class="on" data-t="findings">Findings<span class="nb" id="nbf"></span></button>
   <button data-t="folders">Folders</button>
+  <button data-t="manual">Manual steps<span class="nb" id="nbm"></span></button>
   <button data-t="history">History</button>
   <button data-t="rules">Rules<span class="nb" id="nbr"></span></button>
 </div>
+
+<section id="t-manual" style="display:none">
+  <div class="card">
+    <h2>Manual steps</h2>
+    <div class="small">Items the app will not recycle on its own: the Recycle Bin, browser caches while the browser runs, system files that need administrator rights. Each one has the buttons that can do it from here. Admin actions open a Windows prompt.</div>
+  </div>
+  <div id="manual"><div class="empty">Run a scan to see manual steps.</div></div>
+</section>
 
 <section id="t-findings">
   <div class="card" id="claudecard">
@@ -230,7 +239,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   <h2>Move these to the Recycle Bin?</h2>
   <div class="small" id="ovsum"></div>
   <ul id="ovlist"></ul>
-  <div class="actions"><button onclick="hideOv()">Cancel</button><button class="dangerfill" id="ovgo" onclick="doRecycle()">Yes, recycle</button></div>
+  <div class="actions"><button id="ovcancel" onclick="hideOv()">Cancel</button><button class="dangerfill" id="ovgo" onclick="doRecycle()">Yes, recycle</button></div>
   <div class="small" id="ovmsg" style="margin-top:8px"></div>
 </div></div>
 
@@ -248,7 +257,7 @@ async function api(path, body){ const r = await fetch(path, body ? {method:'POST
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return;
   document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main > section').forEach(s => s.style.display = s.id === 't-' + b.dataset.t ? '' : 'none');
-  if (b.dataset.t === 'history') loadHistory(); });
+  if (b.dataset.t === 'history') loadHistory(); if (b.dataset.t === 'manual') loadManual(); });
 $('#filters').addEventListener('click', e => { const c = e.target.closest('.chip'); if(!c) return; FILTER = c.dataset.f;
   document.querySelectorAll('#filters .chip').forEach(x => x.classList.toggle('on', x === c)); render(); });
 
@@ -291,6 +300,7 @@ async function loadScan(){
   $('#archives').value = (SCAN.config.archive_roots || []).join('\n');
   SEL = new Set([...SEL].filter(id => SCAN.findings.some(f => f.id === id && !f.recycled)));
   render(); renderTree(); renderGrowth();
+  $('#nbm').textContent = SCAN.findings.filter(f => f.action === 'command' && !f.recycled).length || '';
 }
 
 // ---------- findings
@@ -331,8 +341,8 @@ function row(f){
   const manual = f.action === 'command';
   const VL = {delete: manual ? 'Claude: safe to clear' : 'Claude: safe to recycle', keep: 'Claude: keep', ask: 'Claude: needs your answer'};
   const cl = f.claude ? `<span class="pill ${esc(f.claude.verdict)}" title="${esc(f.claude.reason)}">${VL[f.claude.verdict] || 'Claude: ' + esc(f.claude.verdict)}</span>` : '';
-  const badge = f.recycled ? '<span class="badge">recycled</span>' : manual ? '<span class="badge manual" title="The app cannot do this one. Expand the row for the instruction.">manual step</span>' : f.action === 'none' ? '<span class="badge keep">info only</span>' : `<span class="badge ${f.confidence}">${f.confidence === 'keep' ? 'info' : f.confidence}</span>`;
-  const sub = manual ? '✋ ' + (f.command || 'Do this yourself') : f.kind === 'glob' ? 'LRV + THM files inside ' + f.path : f.kind === 'list' ? f.files.length + ' files in ' + f.path : f.path;
+  const badge = f.recycled ? '<span class="badge">recycled</span>' : f.partial ? `<span class="badge review" title="${esc(f.partial)}">partly done</span>` : manual ? '<span class="badge manual" title="The app cannot do this one. Expand the row for the instruction.">manual step</span>' : f.action === 'none' ? '<span class="badge keep">info only</span>' : `<span class="badge ${f.confidence}">${f.confidence === 'keep' ? 'info' : f.confidence}</span>`;
+  const sub = manual ? '✋ ' + (f.command || 'Do this yourself') + ' — see the Manual steps tab' : f.kind === 'glob' ? 'LRV + THM files inside ' + f.path : f.kind === 'list' ? f.files.length + ' files in ' + f.path : f.path;
   const box = can ? `<input type="checkbox" ${SEL.has(f.id) ? 'checked' : ''} onclick="event.stopPropagation(); selOne('${f.id}', this.checked)">` : `<span class="nobox" title="${manual ? 'Manual step: the app cannot tick this. See the instruction.' : f.recycled ? 'Already recycled' : 'Information only'}">${manual ? '✋' : '–'}</span>`;
   return `<div class="item ${f.recycled ? 'recycled' : ''}" id="${f.id}">
     <div class="rowhead" onclick="toggle('${f.id}', event)">
@@ -375,16 +385,27 @@ function confirmRecycle(){
   const items = SCAN.findings.filter(f => SEL.has(f.id));
   $('#ovsum').textContent = items.length + ' items, ' + fmt(items.reduce((a, f) => a + f.bytes, 0)) + '. They move to the Recycle Bin, not permanently deleted.';
   $('#ovlist').innerHTML = items.map(f => `<li>${esc(f.name)} <span class="small">(${fmt(f.bytes)}${f.kind === 'glob' ? ', LRV/THM files' : f.kind === 'list' ? ', ' + f.files.length + ' files' : ''})</span></li>`).join('');
-  $('#ovmsg').textContent = ''; $('#ovgo').disabled = false; $('#ov').style.display = 'flex';
+  $('#ovmsg').textContent = ''; $('#ovgo').disabled = false; $('#ovgo').style.display = ''; $('#ovcancel').textContent = 'Cancel'; $('#ov').style.display = 'flex';
 }
 function hideOv(){ $('#ov').style.display = 'none'; }
 async function doRecycle(){
-  $('#ovgo').disabled = true; $('#ovmsg').textContent = 'Moving to the Recycle Bin…';
+  $('#ovgo').disabled = true; $('#ovmsg').innerHTML = '<span class="spin on" style="vertical-align:middle"></span> Moving to the Recycle Bin… large cache folders take a minute.';
   const r = await api('/api/recycle', {ids: [...SEL]});
-  $('#ovmsg').innerHTML = (r.done.length ? `<span class="msg ok">${r.done.length} recycled, ${fmt(r.freed)} freed.</span> ` : '') + (r.failed.length ? `<span class="msg bad">${r.failed.length} failed: ${esc(r.failed.map(x => x.id + ' ' + x.error).join(', '))}</span>` : '');
+  const probs = [...(r.partial || []).map(p => ({...p, kind: 'partial'})), ...(r.failed || []).map(p => ({...p, kind: 'failed'}))];
+  let html = r.done.length ? `<div class="msg ok">${r.done.length} item${r.done.length > 1 ? 's' : ''} recycled, ${fmt(r.freed)} freed.</div>` : '';
+  if (probs.length){
+    html += `<div class="sub">${probs.length} need${probs.length > 1 ? '' : 's'} attention</div>` + probs.map(p => `<div class="q">
+      <div class="qt">${esc(p.name)} <span class="badge ${p.kind === 'partial' ? 'review' : ''}">${p.kind === 'partial' ? 'partly done' : esc(p.title || 'failed')}</span></div>
+      ${p.kind === 'partial' ? `<div class="small">${p.ok} files recycled (${fmt(p.freed)}), ${p.fail} skipped. ${esc(p.title)}: ${esc(p.hint)}</div>` : `<div class="small">${esc(p.hint || p.error || '')}</div>`}
+      ${p.locked && p.locked.length ? `<details><summary class="small">Skipped files</summary><pre>${esc(p.locked.join('\n'))}</pre></details>` : ''}
+      <div class="actions"><button class="small" onclick="openPath('${esc(p.path).replace(/\\/g,'\\\\')}')">Show in Explorer</button><button class="small" onclick="retryOne('${esc(p.id)}')">Try again</button></div></div>`).join('');
+  }
+  $('#ovmsg').innerHTML = html;
+  $('#ovgo').style.display = 'none'; $('#ovcancel').textContent = 'Close';
   SEL.clear(); await loadScan(); await poll();
-  setTimeout(hideOv, r.failed.length ? 4000 : 1200);
+  if (!probs.length) setTimeout(hideOv, 1500);
 }
+function retryOne(id){ SEL = new Set([id]); hideOv(); confirmRecycle(); }
 
 // ---------- tree
 function renderTree(){
@@ -488,6 +509,29 @@ async function loadClaude(){
 }
 let LASTQ = [];
 function selClaude(){ SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled).forEach(f => SEL.add(f.id)); render(); }
+
+// ---------- manual steps
+async function loadManual(){
+  const m = await api('/api/manual'); const items = m.items || [];
+  $('#nbm').textContent = items.length || '';
+  $('#manual').innerHTML = items.length ? items.map(it => `<div class="card" id="m-${esc(it.id)}">
+    <div class="cathead"><h2>${esc(it.name)}</h2><span class="tot">${fmt(it.bytes)}</span>${it.claude ? `<span class="pill ${esc(it.claude.verdict)}" title="${esc(it.claude.reason)}">Claude: ${it.claude.verdict === 'delete' ? 'safe to clear' : esc(it.claude.verdict)}</span>` : ''}</div>
+    <div class="small" style="margin-top:4px">${esc(it.path)}</div>
+    <div style="margin-top:8px;font-size:.92rem">${esc(it.reason)}</div>
+    ${it.state ? `<div class="hint">${esc(it.state)}</div>` : ''}
+    <div class="actions">${it.buttons.map(b => `<button class="${b.danger ? 'dangerfill' : b.primary ? 'primary' : ''} small" ${b.disabled ? 'disabled' : ''} onclick="manualRun('${esc(it.id)}','${esc(b.op)}', ${b.confirm ? JSON.stringify(b.confirm).replace(/"/g, '&quot;') : 'null'})">${esc(b.label)}</button>`).join('')}
+      <button class="small" onclick="openPath('${esc(it.path).replace(/\\/g,'\\\\')}')">Show in Explorer</button><span class="spin"></span></div>
+    <div class="small msgline" style="margin-top:6px"></div></div>`).join('') : '<div class="empty">No manual steps left.</div>';
+}
+async function manualRun(id, op, confirmText){
+  if (confirmText && !confirm(confirmText)) return;
+  const card = $('#m-' + id); card.querySelector('.spin').classList.add('on'); card.querySelectorAll('button').forEach(b => b.disabled = true);
+  const r = await api('/api/manual', {id, op});
+  const line = card.querySelector('.msgline');
+  line.innerHTML = r.ok ? `<span class="msg ok">${esc(r.message || 'Done.')}</span>` : `<span class="msg bad">${esc(r.error || 'Failed.')}</span>`;
+  await poll(); await loadScan(); await loadManual();
+  const again = $('#m-' + id); if (again){ again.querySelector('.msgline').innerHTML = line.innerHTML; }
+}
 
 // ---------- context notes
 let NOTES = [];

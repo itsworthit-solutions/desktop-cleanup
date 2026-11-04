@@ -29,8 +29,12 @@ The Folders tab shows a size tree of your user folder and what grew since the pr
 
 ## What it never does
 
-- It never deletes permanently. Everything goes to the Recycle Bin, and each removal is written to a log (History tab).
-- It never changes system settings. Items like the hibernation file or the Recycle Bin show the command for you to run.
+- It never deletes permanently, with one exception you confirm separately: "Empty Recycle Bin" in the Manual steps tab.
+  Everything else goes to the Recycle Bin, and each removal is written to a log (History tab).
+- Cache and temp folders are recycled file by file. Files a running app holds open are skipped and listed, and the page
+  explains each Windows error (file in use, access denied, path rejected) with what to do next.
+- It never changes system settings silently. The Manual steps tab has buttons for the hibernation file and Disk Cleanup;
+  they open the Windows administrator prompt, and you decide there.
 - It never touches a file by itself. A scan only measures.
 
 ## Rules
