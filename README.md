@@ -1,5 +1,11 @@
 # Desktop Cleanup
 
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/andrewjoji)
+[![Website](https://img.shields.io/badge/andrewjoji.com-111111?style=for-the-badge&logo=googlechrome&logoColor=white)](https://andrewjoji.com)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iI2ZmZiIvPjx0ZXh0IHg9IjMiIHk9IjE4LjUiIGZvbnQtZmFtaWx5PSJBcmlhbCxIZWx2ZXRpY2Esc2Fucy1zZXJpZiIgZm9udC13ZWlnaHQ9ImJvbGQiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMwQTY2QzIiPmluPC90ZXh0Pjwvc3ZnPg==)](https://www.linkedin.com/in/andrewjoji)
+[![GitHub](https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/AndrewJoji)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?style=for-the-badge)](LICENSE)
+
 A small local web app for Windows that finds files you can probably delete, asks Claude to double-check, and moves
 what you tick to the Recycle Bin. Nothing more.
 
