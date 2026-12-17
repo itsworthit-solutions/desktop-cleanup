@@ -5,7 +5,7 @@ you are helping. Work step by step, tell the person what you are about to do bef
 and ask before you install anything. Never ask for, type, or store a password or an API key yourself: when a key is
 needed, tell the person where to paste it and wait.
 
-The app is a local Python web app. Repository: https://github.com/AndrewJoji/desktop-cleanup
+The app is a local Python web app. Repository: https://github.com/itsworthit-solutions/desktop-cleanup
 It runs on http://127.0.0.1:8766 and keeps its data in `%LOCALAPPDATA%\DesktopCleanup`.
 
 ## 1. Check Python
@@ -21,10 +21,10 @@ If this prompt was copied from a running app, the files are already on the PC: s
 Otherwise ask where the person wants it (default: `%USERPROFILE%\desktop-cleanup`) and run:
 
 ```
-git clone https://github.com/AndrewJoji/desktop-cleanup
+git clone https://github.com/itsworthit-solutions/desktop-cleanup
 ```
 
-If `git` is missing, download https://github.com/AndrewJoji/desktop-cleanup/archive/refs/heads/main.zip and extract it there.
+If `git` is missing, download https://github.com/itsworthit-solutions/desktop-cleanup/archive/refs/heads/main.zip and extract it there.
 
 ## 3. Start the app
 
