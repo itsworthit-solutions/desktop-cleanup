@@ -19,11 +19,66 @@ what you tick to the Recycle Bin. Nothing more.
 Made by [Andrew Joji](https://andrewjoji.com) for his own laptop and shared as is. If it frees some space for you,
 you are welcome to [buy me a coffee](https://buymeacoffee.com/andrewjoji).
 
+## Let Claude set it up for you
+
+You do not need technical skill. Claude downloads the app, starts it and opens it. You only answer its questions.
+
+1. Open Claude Code, or the **Code** tab in the [Claude desktop app](https://claude.com/download).
+2. Copy the prompt below and paste it in. The copy button is in the top right corner of the box.
+3. Press Enter, then answer Claude's questions.
+
+```text
+Set up the Desktop Cleanup app on this Windows PC for me.
+I am not technical. Use plain words, do one step at a time, and tell me what you are about to do.
+
+Rules:
+- Ask me before each download and each install. Say what it is and where it comes from,
+  then wait for my yes.
+- Never delete a file. Never move or overwrite a file that was on this PC before you started.
+  If a folder or file is already there, stop and ask me.
+- Never ask for, type or store a password or an API key. If one is needed, tell me where I
+  type it myself.
+- Do not recycle or clean anything for me. I choose that myself in the app.
+- If you cannot run commands on this PC, say so and give me the steps one at a time instead.
+
+Steps:
+1. Check for Python 3.10 or newer with `py -3 --version`. If it is missing, ask me, then run
+   `winget install Python.Python.3.13`.
+2. Download the app from https://github.com/itsworthit-solutions/desktop-cleanup into a new
+   folder `desktop-cleanup` in my user folder. Use `git clone` if git is installed. If not,
+   download https://github.com/itsworthit-solutions/desktop-cleanup/archive/refs/heads/main.zip
+   and extract it. The app folder is the folder that holds `run.cmd`.
+3. Start the app in its own window, so it keeps running after you finish: in PowerShell, use
+   `Start-Process` on `run.cmd`. My browser opens http://127.0.0.1:8766. Check that the page
+   answers.
+4. Read `SETUP_WITH_CLAUDE.md` in the app folder and continue from its step 4: connect Claude,
+   ask me which folders to scan, and run the first scan.
+5. When you finish, tell me in a few lines what the page shows, that a double-click on
+   `run.cmd` starts the app again, and that the app stops when I close its window.
+```
+
+What you can count on:
+
+- **Nothing is deleted permanently.** The app moves only the files you tick, and only to the Recycle Bin, so you can
+  put them back. A scan only measures. The one exception is the **Empty Recycle Bin** button, which asks you first.
+- **Claude asks first.** The prompt tells Claude to ask before each download and never to delete a file.
+- **No telemetry.** The app does not report on you. Only the file names and sizes you choose to send go to Claude,
+  never what is inside a file.
+
+What you need: a PC with Windows 10 or 11, and a Claude plan that includes Claude Code (Pro or Max as of November
+2026, see [which plans work](#option-a-claude-code-cli-uses-your-subscription)).
+
+No Claude Code? Paste the same prompt into a normal Claude chat. A chat cannot work on your PC, so it gives you the
+steps one at a time. Readers who prefer to do it by hand: see [Quick start](#quick-start).
+
+To start the app again later, double-click `run.cmd` in the `desktop-cleanup` folder. To stop the app, close the black
+window that opened with it.
+
 ## Contents
 
+- [Let Claude set it up for you](#let-claude-set-it-up-for-you)
 - [Screenshots](#screenshots)
 - [Quick start](#quick-start)
-- [Let Claude set it up for you](#let-claude-set-it-up-for-you)
 - [Connect Claude](#connect-claude)
 - [What it scans](#what-it-scans)
 - [What it never does](#what-it-never-does)
@@ -72,40 +127,30 @@ and every recycle attempt with its result code.
 
 ## Quick start
 
+This is the manual setup. To hand the setup to Claude, use
+[Let Claude set it up for you](#let-claude-set-it-up-for-you) at the top of this page.
+
 Requirements: Windows 10 or 11, Python 3.10 or newer, and a Claude account (see [Connect Claude](#connect-claude)).
 
 1. Install Python from [python.org](https://www.python.org/downloads/) or with `winget install Python.Python.3.13`.
 2. Get the app:
 
    ```
-   git clone https://github.com/AndrewJoji/desktop-cleanup
+   git clone https://github.com/itsworthit-solutions/desktop-cleanup
    ```
 
-   No git? Download the [ZIP](https://github.com/AndrewJoji/desktop-cleanup/archive/refs/heads/main.zip) and extract it.
+   No git? Download the [ZIP](https://github.com/itsworthit-solutions/desktop-cleanup/archive/refs/heads/main.zip) and extract it.
 3. Double-click `run.cmd`. A console window opens, and your browser opens `http://127.0.0.1:8766/`.
    Close the console window to stop the app.
 4. The **Setup** tab opens on the first run. Choose how the app reaches Claude, press **Test connection**, and tell it
    which folders to scan. Press **Done, show findings**.
+
+   The app is on your PC but you want Claude to do this step? Press **Copy setup prompt** in the Setup tab and paste
+   the prompt into Claude Code. The prompt is [SETUP_WITH_CLAUDE.md](SETUP_WITH_CLAUDE.md). It tells the agent to ask
+   before it installs anything and never to handle your API key: you paste the key into the Setup tab yourself.
 5. Press **Scan now**. A big user folder takes a few minutes. Then press **Ask Claude**.
 
 `python app.py --no-browser` starts the server without opening a browser. `CLEANUP_PORT=8770` changes the port.
-
-## Let Claude set it up for you
-
-Three ways, from least to most hands-off:
-
-1. **Ask any Claude chat.** Paste this README and say "walk me through this on my PC". It will give you the steps one at a time.
-2. **Copy the setup prompt.** The Setup tab has a **Copy setup prompt** button. Paste the prompt into Claude Code
-   (or another agent that can use your PC). It checks Python, starts the app, helps you sign in, asks which folders
-   you care about, saves the answers, and runs the first scan.
-3. **Point Claude Code at the file.** In the app folder, run `claude` and say:
-
-   ```
-   Read SETUP_WITH_CLAUDE.md and do what it says.
-   ```
-
-The prompt is [SETUP_WITH_CLAUDE.md](SETUP_WITH_CLAUDE.md). It tells the agent to ask before installing anything and
-never to handle your API key itself: you paste the key into the Setup tab yourself.
 
 ## Connect Claude
 
