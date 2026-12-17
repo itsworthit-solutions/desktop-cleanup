@@ -9,8 +9,38 @@
 A small local web app for Windows that finds files you can probably delete, asks Claude to double-check, and moves
 what you tick to the Recycle Bin. Nothing more.
 
+## Set it up with one prompt
+
+You do not need technical skill. Copy the prompt below and paste it into an AI agent that can run commands on your
+PC: Claude Code, the **Code** tab in the [Claude desktop app](https://claude.com/download), or any other coding agent.
+The agent downloads the app, starts it and opens it. You only answer its questions.
+
+```text
+Set up Desktop Cleanup on this Windows PC for me: https://github.com/itsworthit-solutions/desktop-cleanup
+Follow SETUP_WITH_CLAUDE.md in that repository, one step at a time.
+I am not technical: use plain words, ask me before each download or install, and never delete anything.
+```
+
+The copy button is in the top right corner of the box. The full instructions the agent follows are in
+[SETUP_WITH_CLAUDE.md](SETUP_WITH_CLAUDE.md): it asks before it installs anything, never deletes a file, and never
+handles a password or an API key. If a key is needed, you paste it into the app yourself.
+
+No agent on your PC? Paste the same prompt into a normal AI chat. A chat cannot work on your PC, so it gives you the
+steps one at a time. To do it by hand, see [Quick start](#quick-start).
+
+What you need: a PC with Windows 10 or 11, and either a Claude plan that includes Claude Code (Pro or Max as of
+November 2026, see [which plans work](#option-a-claude-code-cli-uses-your-subscription)) or an
+[Anthropic API key](#option-b-anthropic-api-key-pay-per-use). The app uses Claude to review what it finds, whichever
+agent sets it up.
+
+To start the app again later, double-click `run.cmd` in the `desktop-cleanup` folder. To stop the app, close the black
+window that opened with it.
+
+## What it does
+
 - Pure Python standard library. No install step, no build, no telemetry. One `run.cmd`.
-- Never deletes permanently. Everything goes to the Recycle Bin and is logged, so you can undo.
+- Never deletes permanently. It moves only the files you tick, and only to the Recycle Bin, so you can put them back.
+  A scan only measures. The one exception is the **Empty Recycle Bin** button, which asks you first.
 - Claude reviews the findings and gives a verdict per item: safe to recycle, keep, or "I need to ask you something".
   It works with your Claude subscription through the Claude Code CLI, or with an Anthropic API key.
 - Live progress while it works, plain-English explanations when Windows refuses something, and a Manual steps tab
@@ -19,64 +49,10 @@ what you tick to the Recycle Bin. Nothing more.
 Made by [Andrew Joji](https://andrewjoji.com) for his own laptop and shared as is. If it frees some space for you,
 you are welcome to [buy me a coffee](https://buymeacoffee.com/andrewjoji).
 
-## Let Claude set it up for you
-
-You do not need technical skill. Claude downloads the app, starts it and opens it. You only answer its questions.
-
-1. Open Claude Code, or the **Code** tab in the [Claude desktop app](https://claude.com/download).
-2. Copy the prompt below and paste it in. The copy button is in the top right corner of the box.
-3. Press Enter, then answer Claude's questions.
-
-```text
-Set up the Desktop Cleanup app on this Windows PC for me.
-I am not technical. Use plain words, do one step at a time, and tell me what you are about to do.
-
-Rules:
-- Ask me before each download and each install. Say what it is and where it comes from,
-  then wait for my yes.
-- Never delete a file. Never move or overwrite a file that was on this PC before you started.
-  If a folder or file is already there, stop and ask me.
-- Never ask for, type or store a password or an API key. If one is needed, tell me where I
-  type it myself.
-- Do not recycle or clean anything for me. I choose that myself in the app.
-- If you cannot run commands on this PC, say so and give me the steps one at a time instead.
-
-Steps:
-1. Check for Python 3.10 or newer with `py -3 --version`. If it is missing, ask me, then run
-   `winget install Python.Python.3.13`.
-2. Download the app from https://github.com/itsworthit-solutions/desktop-cleanup into a new
-   folder `desktop-cleanup` in my user folder. Use `git clone` if git is installed. If not,
-   download https://github.com/itsworthit-solutions/desktop-cleanup/archive/refs/heads/main.zip
-   and extract it. The app folder is the folder that holds `run.cmd`.
-3. Start the app in its own window, so it keeps running after you finish: in PowerShell, use
-   `Start-Process` on `run.cmd`. My browser opens http://127.0.0.1:8766. Check that the page
-   answers.
-4. Read `SETUP_WITH_CLAUDE.md` in the app folder and continue from its step 4: connect Claude,
-   ask me which folders to scan, and run the first scan.
-5. When you finish, tell me in a few lines what the page shows, that a double-click on
-   `run.cmd` starts the app again, and that the app stops when I close its window.
-```
-
-What you can count on:
-
-- **Nothing is deleted permanently.** The app moves only the files you tick, and only to the Recycle Bin, so you can
-  put them back. A scan only measures. The one exception is the **Empty Recycle Bin** button, which asks you first.
-- **Claude asks first.** The prompt tells Claude to ask before each download and never to delete a file.
-- **No telemetry.** The app does not report on you. Only the file names and sizes you choose to send go to Claude,
-  never what is inside a file.
-
-What you need: a PC with Windows 10 or 11, and a Claude plan that includes Claude Code (Pro or Max as of November
-2026, see [which plans work](#option-a-claude-code-cli-uses-your-subscription)).
-
-No Claude Code? Paste the same prompt into a normal Claude chat. A chat cannot work on your PC, so it gives you the
-steps one at a time. Readers who prefer to do it by hand: see [Quick start](#quick-start).
-
-To start the app again later, double-click `run.cmd` in the `desktop-cleanup` folder. To stop the app, close the black
-window that opened with it.
-
 ## Contents
 
-- [Let Claude set it up for you](#let-claude-set-it-up-for-you)
+- [Set it up with one prompt](#set-it-up-with-one-prompt)
+- [What it does](#what-it-does)
 - [Screenshots](#screenshots)
 - [Quick start](#quick-start)
 - [Connect Claude](#connect-claude)
@@ -127,8 +103,8 @@ and every recycle attempt with its result code.
 
 ## Quick start
 
-This is the manual setup. To hand the setup to Claude, use
-[Let Claude set it up for you](#let-claude-set-it-up-for-you) at the top of this page.
+This is the manual setup. To hand the setup to an agent, use
+[Set it up with one prompt](#set-it-up-with-one-prompt) at the top of this page.
 
 Requirements: Windows 10 or 11, Python 3.10 or newer, and a Claude account (see [Connect Claude](#connect-claude)).
 
@@ -146,7 +122,7 @@ Requirements: Windows 10 or 11, Python 3.10 or newer, and a Claude account (see 
    which folders to scan. Press **Done, show findings**.
 
    The app is on your PC but you want Claude to do this step? Press **Copy setup prompt** in the Setup tab and paste
-   the prompt into Claude Code. The prompt is [SETUP_WITH_CLAUDE.md](SETUP_WITH_CLAUDE.md). It tells the agent to ask
+   the prompt into Claude Code or another agent. The prompt is [SETUP_WITH_CLAUDE.md](SETUP_WITH_CLAUDE.md). It tells the agent to ask
    before it installs anything and never to handle your API key: you paste the key into the Setup tab yourself.
 5. Press **Scan now**. A big user folder takes a few minutes. Then press **Ask Claude**.
 

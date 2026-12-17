@@ -1,9 +1,19 @@
 # Set up Desktop Cleanup for me
 
-You are an agent with access to this Windows PC (for example Claude Code). Set up the Desktop Cleanup app for the person
-you are helping. Work step by step, tell the person what you are about to do before each step that changes the system,
+You are an agent with access to this Windows PC (for example Claude Code, or any other agent that can run commands).
+Set up the Desktop Cleanup app for the person you are helping. Work step by step, tell the person what you are about to do before each step that changes the system,
 and ask before you install anything. Never ask for, type, or store a password or an API key yourself: when a key is
 needed, tell the person where to paste it and wait.
+
+Rules for the whole setup:
+
+- Assume the person is not technical. Use plain words and do one step at a time.
+- Ask before each download and each install. Say what it is and where it comes from, then wait for a yes.
+- Never delete a file. Never move or overwrite a file that was on this PC before you started. If a folder or file is
+  already there, stop and ask.
+- Do not recycle or clean anything for the person. They choose that themselves in the app.
+- If you cannot run commands on this PC (for example you are a chat without tools), say so and give the person these
+  steps one at a time instead.
 
 The app is a local Python web app. Repository: https://github.com/itsworthit-solutions/desktop-cleanup
 It runs on http://127.0.0.1:8766 and keeps its data in `%LOCALAPPDATA%\DesktopCleanup`.
@@ -28,7 +38,8 @@ If `git` is missing, download https://github.com/itsworthit-solutions/desktop-cl
 
 ## 3. Start the app
 
-Run `run.cmd` in the app folder (it runs `py -3 app.py`). The console prints the URL and the data folder.
+Run `run.cmd` in the app folder (it runs `py -3 app.py`). Start it in its own window, so it keeps running after you
+finish: in PowerShell, use `Start-Process` on `run.cmd`. The console prints the URL and the data folder.
 Open http://127.0.0.1:8766 in the browser. The Setup tab opens by itself on the first run.
 
 Check the connection state without the browser:
@@ -100,5 +111,8 @@ explain in a few lines:
 - Nothing is deleted by a scan or by Claude. Only the red "recycle" actions move files, and only to the Recycle Bin.
 - "Ask Claude" sends the findings (paths, sizes, reasons, never file contents) to Claude for a verdict per item.
 - The Manual steps tab holds the things the app will not do by itself (Recycle Bin, browser caches, hibernation file).
+
+Then tell the person that a double-click on `run.cmd` starts the app again, and that the app stops when they close
+its window.
 
 Stop here. Do not recycle anything on the person's behalf unless they ask for a specific item.
