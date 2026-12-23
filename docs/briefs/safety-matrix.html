@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Which action can lose a file, and how you get it back</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@page{size:A4 landscape;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;background:#e9ecf0}
+body{font:14px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#16181d}
+.sheet{width:297mm;height:210mm;margin:12px auto;background:#fff;padding:12mm 14mm;display:grid;grid-template-rows:auto 1fr auto;gap:6mm;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+@media print{html,body{background:#fff}.sheet{margin:0;box-shadow:none}}
+h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
+.meta{font-size:12px;color:#5d6572}
+.meta b{color:#16181d;font-weight:600}
+.status{display:inline-block;padding:1px 8px;border-radius:99px;background:#fff4d6;color:#8a5a00;font-weight:600}
+.next{display:flex;align-items:center;gap:10px;border-top:2px solid #16181d;padding-top:4mm;font-size:15px}
+.next b{background:#2b6cf0;color:#fff;border-radius:6px;padding:3px 10px;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.notes{font-size:11px;color:#5d6572}
+.tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;padding:1px 6px;border-radius:4px;text-transform:uppercase}
+.auto{background:#e3f4ea;color:#14713c}
+.person{background:#fde8e6;color:#a42b22}
+.time{color:#2b6cf0;font-weight:700;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:12px;align-self:start}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#5d6572;border-bottom:2px solid #16181d;padding:5px 7px}
+td{border-bottom:1px solid #dfe3e8;padding:5px 7px;vertical-align:top}
+td:first-child{font-weight:600}
+tr.hot td{background:#fff5f4}
+.y{font-weight:700;color:#a42b22}.n{color:#5d6572}
+.k{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+</style></head>
+<body><div class="sheet">
+<header>
+  <h1>Which action can lose a file, and how you get it back</h1>
+  <div class="meta">For: <b>developers changing scanner.py or app.py</b> · Date: 2026-12-23 · Status: <span class="status">Draft</span></div>
+</header>
+
+<main style="min-height:0">
+<table>
+  <tr><th>File category</th><th>Action</th><th>Needs a yes?</th><th>Undo path</th><th>Check before merge</th></tr>
+  <tr class="hot"><td>Recycle Bin contents</td><td>Empty bin (Manual steps)</td><td class="y">Separate yes, own dialog</td><td class="y">None. Permanent.</td><td>Cancel leaves the bin as it was</td></tr>
+  <tr><td>Temp and app caches</td><td>Recycle, file by file</td><td class="y">Tick + "Yes, recycle"</td><td>Recycle Bin · <span class="k">undo.jsonl</span></td><td>A locked file is skipped and listed</td></tr>
+  <tr><td>Chrome / Edge cache</td><td>Recycle only when the browser is closed</td><td class="y">Button; off while it runs</td><td>Recycle Bin</td><td>Button is disabled while the browser runs</td></tr>
+  <tr><td>Windows Update cache, Windows.old</td><td>Open Disk Cleanup</td><td class="y">Windows admin prompt</td><td>Windows' own</td><td>Nothing runs without the admin prompt</td></tr>
+  <tr><td>hiberfil.sys</td><td><span class="k">powercfg /h off</span></td><td class="y">Windows admin prompt</td><td><span class="k">powercfg /h on</span></td><td>Button is off when hibernation is off</td></tr>
+  <tr><td>Downloads: old, installers, "(1)" copies</td><td>Recycle</td><td class="y">Tick + "Yes, recycle"</td><td>Recycle Bin · <span class="k">undo.jsonl</span></td><td>Marked "review", never pre-ticked</td></tr>
+  <tr><td>Sidecars, export versions, duplicates, archived copies</td><td>Recycle</td><td class="y">Tick + "Yes, recycle"</td><td>Recycle Bin · <span class="k">undo.jsonl</span></td><td>The newest export is never listed</td></tr>
+  <tr><td>Page file, Package Cache, large files</td><td>None: information only</td><td class="n">–</td><td class="n">–</td><td>No tick box is shown</td></tr>
+  <tr><td>File larger than the bin's limit</td><td>Refused</td><td class="n">–</td><td class="n">Nothing changed</td><td>Refusal message, file stays</td></tr>
+  <tr><td>Any file, during a scan or a Claude review</td><td>Read size only</td><td class="n">No: nothing is written</td><td class="n">–</td><td>Scan writes only to the data folder</td></tr>
+</table>
+</main>
+
+<footer>
+  <div class="notes">No automated tests exist yet; the last column is a manual check on Windows. CONTRIBUTING asks for <span class="k">py_compile</span> only.<br>
+    A new category needs a row here first. Red = the person decides. Claude's verdict never counts as a yes.</div>
+  <div class="next" style="margin-top:3mm"><b>Next</b> Before you add a scanner or an action, add its row here and fill every column.</div>
+</footer>
+</div></body></html>

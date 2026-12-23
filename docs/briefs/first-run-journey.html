@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>From download to more free space in about 25 minutes</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@page{size:A4 landscape;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;background:#e9ecf0}
+body{font:14px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#16181d}
+.sheet{width:297mm;height:210mm;margin:12px auto;background:#fff;padding:12mm 14mm;display:grid;grid-template-rows:auto 1fr auto;gap:6mm;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+@media print{html,body{background:#fff}.sheet{margin:0;box-shadow:none}}
+h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
+.meta{font-size:12px;color:#5d6572}
+.meta b{color:#16181d;font-weight:600}
+.status{display:inline-block;padding:1px 8px;border-radius:99px;background:#fff4d6;color:#8a5a00;font-weight:600}
+.next{display:flex;align-items:center;gap:10px;border-top:2px solid #16181d;padding-top:4mm;font-size:15px}
+.next b{background:#2b6cf0;color:#fff;border-radius:6px;padding:3px 10px;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.notes{font-size:11px;color:#5d6572}
+.tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;padding:1px 6px;border-radius:4px;text-transform:uppercase}
+.auto{background:#e3f4ea;color:#14713c}
+.person{background:#fde8e6;color:#a42b22}
+.time{color:#2b6cf0;font-weight:700;font-size:12px}
+.board{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;gap:5mm 6mm}
+.p{display:flex;flex-direction:column;gap:5px}
+.frame{flex:1;border:2px solid #16181d;border-radius:10px;position:relative;padding:10px;display:flex;align-items:center;justify-content:center;background:#fbfcfd;min-height:30mm}
+.n{position:absolute;top:-11px;left:-11px;width:26px;height:26px;border-radius:50%;background:#16181d;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px}
+.p h3{margin:0;font-size:14px}
+.p .c{font-size:12px;color:#3b414b;min-height:3em}
+.arrow{position:absolute;right:-6mm;top:50%;width:6mm;text-align:center;color:#9aa3b0;font-size:18px;transform:translateY(-50%)}
+/* tiny drawings */
+.scr{width:100%;max-width:150px;border:1.5px solid #9aa3b0;border-radius:6px;background:#fff;padding:6px;font-size:10px;color:#5d6572}
+.ln{height:5px;border-radius:3px;background:#dfe3e8;margin:4px 0}
+.btn{display:inline-block;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;color:#fff;background:#2b6cf0}
+.btn.red{background:#c8372d}
+.pill{display:inline-block;border-radius:99px;padding:0 6px;font-size:9px;color:#fff;background:#1a8f4c}
+.pill.ask{background:#b7791f}
+.big{font-size:20px;font-weight:800;color:#16181d}
+.prompt{font-family:ui-monospace,Consolas,monospace;font-size:9px;background:#16181d;color:#eceef2;border-radius:5px;padding:6px}
+.foot{display:grid;grid-template-columns:1fr auto;gap:8mm;align-items:end}
+</style></head>
+<body><div class="sheet">
+<header>
+  <h1>From download to more free space in about 25 minutes</h1>
+  <div class="meta">For: <b>a non-technical person with a full Windows PC</b> · Date: 2026-12-23 · Status: <span class="status">Draft</span></div>
+</header>
+
+<main class="board">
+  <div class="p"><div class="frame"><span class="n">1</span>
+    <div class="scr"><b>README</b><div class="prompt">Set up Desktop Cleanup on this Windows PC for me…</div></div>
+    <span class="arrow">›</span></div>
+    <h3>Copy the prompt</h3>
+    <div class="c">Top of the project page. <span class="tag person">You</span> <span class="time">1 min</span></div></div>
+
+  <div class="p"><div class="frame"><span class="n">2</span>
+    <div class="scr"><b>Your AI agent</b><div class="ln"></div><div class="prompt">Set up Desktop Cleanup…</div></div>
+    <span class="arrow">›</span></div>
+    <h3>Paste it into your AI agent</h3>
+    <div class="c">Claude Code or any agent on your PC. <span class="tag person">You</span> <span class="time">1 min</span></div></div>
+
+  <div class="p"><div class="frame"><span class="n">3</span>
+    <div class="scr"><b>Agent:</b> Python is missing. Install it?<div style="margin-top:5px"><span class="btn">Yes</span></div></div>
+    <span class="arrow">›</span></div>
+    <h3>The agent installs it</h3>
+    <div class="c">It asks before each download. <span class="tag auto">Automatic</span> <span class="time">5–10 min</span></div></div>
+
+  <div class="p"><div class="frame"><span class="n">4</span>
+    <div class="scr"><b>Setup</b><div class="ln"></div>Claude connection: <b style="color:#1a8f4c">ready</b></div></div>
+    <h3>Connect Claude once</h3>
+    <div class="c">You sign in, or paste a key yourself. <span class="tag person">You</span> <span class="time">2 min</span></div></div>
+
+  <div class="p"><div class="frame"><span class="n">5</span>
+    <div class="scr"><span class="btn">Scan now</span><div class="ln" style="background:#2b6cf0;width:60%"></div>Measuring… nothing is deleted</div>
+    <span class="arrow">›</span></div>
+    <h3>First scan</h3>
+    <div class="c">It only measures. <span class="tag auto">Automatic</span> <span class="time">3–5 min</span></div></div>
+
+  <div class="p"><div class="frame"><span class="n">6</span>
+    <div class="scr"><span class="btn">Ask Claude</span><div style="margin-top:5px"><span class="pill">safe</span> <span class="pill">safe</span> <span class="pill ask">ask</span></div></div>
+    <span class="arrow">›</span></div>
+    <h3>Claude reviews the list</h3>
+    <div class="c">Answer its questions, if any. <span class="tag auto">Automatic</span> <span class="time">1–2 min</span></div></div>
+
+  <div class="p"><div class="frame"><span class="n">7</span>
+    <div class="scr">☑ Temp folder · 4 GB<br>☑ Old installers · 2 GB<br>☐ Videos · keep</div>
+    <span class="arrow">›</span></div>
+    <h3>Review and tick</h3>
+    <div class="c">Only what you agree with. <span class="tag person">You</span> <span class="time">5 min</span></div></div>
+
+  <div class="p"><div class="frame"><span class="n">8</span>
+    <div class="scr" style="text-align:center"><span class="btn red">Yes, recycle</span><div class="big" style="margin-top:4px">+6 GB free</div></div></div>
+    <h3>Recycle and see the space</h3>
+    <div class="c">Files go to the Recycle Bin. <span class="tag person">Your yes</span> <span class="time">1 min</span></div></div>
+</main>
+
+<footer>
+  <div class="foot">
+    <div class="notes">Times are targets, not measurements. A big user folder scans slower.<br>
+      Nothing is deleted for good: restore from the Recycle Bin. Emptying the bin is a separate yes.<br>
+      The agent never handles your password or API key. No agent? A normal AI chat gives you the same steps one by one.</div>
+  </div>
+  <div class="next" style="margin-top:3mm"><b>Next</b> Copy the prompt at the top of the README and paste it into your AI agent.</div>
+</footer>
+</div></body></html>

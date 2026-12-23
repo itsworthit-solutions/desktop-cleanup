@@ -11,9 +11,15 @@ what you tick to the Recycle Bin. Nothing more.
 
 ## Set it up with one prompt
 
-You do not need technical skill. Copy the prompt below and paste it into an AI agent that can run commands on your
-PC: Claude Code, the **Code** tab in the [Claude desktop app](https://claude.com/download), or any other coding agent.
-The agent downloads the app, starts it and opens it. You only answer its questions.
+You do not need technical skill. Your AI agent does the setup; you answer its questions. About 25 minutes in all.
+
+1. **Copy the prompt below.** The copy button is in the top right corner of the box.
+2. **Paste it into an AI agent that can run commands on your PC**: Claude Code, the **Code** tab in the
+   [Claude desktop app](https://claude.com/download), or any other coding agent.
+3. **Say yes or no when it asks.** It asks before each download or install. It never deletes a file and never
+   handles a password or an API key: if a key is needed, you paste it into the app yourself.
+4. **Press Scan now, then Ask Claude.** A scan only measures. Claude gives a verdict per item.
+5. **Tick what you agree with and press Recycle.** Files go to the Recycle Bin, so you can put them back.
 
 ```text
 Set up Desktop Cleanup on this Windows PC for me: https://github.com/itsworthit-solutions/desktop-cleanup
@@ -21,20 +27,21 @@ Follow SETUP_WITH_CLAUDE.md in that repository, one step at a time.
 I am not technical: use plain words, ask me before each download or install, and never delete anything.
 ```
 
-The copy button is in the top right corner of the box. The full instructions the agent follows are in
-[SETUP_WITH_CLAUDE.md](SETUP_WITH_CLAUDE.md): it asks before it installs anything, never deletes a file, and never
-handles a password or an API key. If a key is needed, you paste it into the app yourself.
-
-No agent on your PC? Paste the same prompt into a normal AI chat. A chat cannot work on your PC, so it gives you the
-steps one at a time. To do it by hand, see [Quick start](#quick-start).
-
 What you need: a PC with Windows 10 or 11, and either a Claude plan that includes Claude Code (Pro or Max as of
 November 2026, see [which plans work](#option-a-claude-code-cli-uses-your-subscription)) or an
 [Anthropic API key](#option-b-anthropic-api-key-pay-per-use). The app uses Claude to review what it finds, whichever
 agent sets it up.
 
+No agent on your PC? Paste the same prompt into a normal AI chat. A chat cannot work on your PC, so it gives you the
+steps one at a time. To do it by hand, see [Quick start](#quick-start). The full instructions the agent follows are in
+[SETUP_WITH_CLAUDE.md](SETUP_WITH_CLAUDE.md).
+
 To start the app again later, double-click `run.cmd` in the `desktop-cleanup` folder. To stop the app, close the black
 window that opened with it.
+
+The whole journey on one page: [first-run journey](docs/briefs/first-run-journey.html) (preview below).
+
+![First-run journey: copy the prompt, paste it into your agent, the agent installs, connect Claude, scan, review, tick, recycle](docs/briefs/preview/first-run-journey.png)
 
 ## What it does
 
@@ -64,6 +71,7 @@ you are welcome to [buy me a coffee](https://buymeacoffee.com/andrewjoji).
 - [Limitations](#limitations)
 - [Support and maintenance](#support-and-maintenance)
 - [License](#license)
+- [Design briefs](#design-briefs)
 
 ## Screenshots
 
@@ -304,6 +312,17 @@ If the tool helped, a coffee is appreciated: [buymeacoffee.com/andrewjoji](https
 ## License
 
 [MIT](LICENSE). Use it, change it, ship it, no strings beyond keeping the notice.
+
+## Design briefs
+
+One-page briefs for people who want the picture before the detail. Open the HTML files in a browser; they print on one
+A4 landscape sheet. How they are made: [docs/DESIGN-METHOD.md](docs/DESIGN-METHOD.md).
+
+| Brief | For | Shows |
+|---|---|---|
+| [first-run-journey.html](docs/briefs/first-run-journey.html) | A non-technical person | Get it, the agent sets it up, first scan, review, recycle, with time per step |
+| [cleanup-loop.html](docs/briefs/cleanup-loop.html) | Anyone deciding whether to trust it | Scan, suggestions, your yes, recycle, space freed, and what is never touched |
+| [safety-matrix.html](docs/briefs/safety-matrix.html) | Developers | Each file category by action, whether it needs a yes, the undo path, and the check |
 
 ## Files
 
