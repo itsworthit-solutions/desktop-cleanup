@@ -127,6 +127,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 .empty{color:var(--mute);padding:16px 0;text-align:center}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
 @keyframes slide{0%{left:-35%}100%{left:100%}}
+.hero{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.heronum b{font-size:2rem;font-weight:700;letter-spacing:-.01em}
+.hero button{font-size:1.05rem;padding:11px 22px}
 @media (max-width:620px){.rsz{display:none}.trow .tb{width:70px}}
 @media (prefers-reduced-motion:reduce){.chev{transition:none}.bar.ind i{animation:none;left:0;width:100%;opacity:.5}.spill.active .sd{animation:none}}
 </style></head>
@@ -135,13 +138,14 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
   <h1>Desktop Cleanup</h1>
   <span id="status" class="spill ok"><span class="sd"></span><span id="statustxt">Idle</span></span>
 </div>
-<div class="meta2"><span id="metascan">No scan yet</span><span id="metafree"></span></div>
+<div class="meta2"><span id="metascan">No scan yet</span></div>
 
 <div class="card">
-  <div class="row">
-    <button class="primary" id="btnscan" onclick="startScan()">Scan now</button>
-    <span class="small grow" id="scanmsg">Measures your user folder, known cache locations, Downloads, media folders, and duplicates. Nothing is deleted by a scan.</span>
+  <div class="hero">
+    <div><span class="small">Free on C</span><div class="heronum"><b id="stfree">–</b> <span class="small" id="metafree"></span></div></div>
+    <button class="primary" id="btnscan" onclick="startScan()" title="Measures your user folder, known cache locations, Downloads, media folders, and duplicates">Scan now</button>
   </div>
+  <div class="small" id="scanmsg">A scan only measures. Nothing is deleted.</div>
   <div class="barrow" id="scanbar" style="display:none"><div class="bar ind"><i></i></div><span class="small" id="scanprog"></span></div>
   <details style="margin-top:10px"><summary class="small">Scan settings</summary>
     <div style="margin-top:8px" class="small">Archive drives to compare media against (one per line). Local video files that also exist here, with the same name and size, are flagged as "Already archived".</div>
@@ -149,7 +153,6 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
     <div class="actions"><button class="small" onclick="saveArchives()">Save</button></div>
   </details>
   <div class="stats">
-    <div class="stat"><span>Free on C</span><b id="stfree">–</b></div>
     <div class="stat"><span>Findings</span><b id="stcount">–</b></div>
     <div class="stat"><span>Reclaimable</span><b id="strecl">–</b></div>
     <div class="stat"><span>Selected</span><b id="stsel">0</b></div>
@@ -221,7 +224,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:now
 <section id="t-findings">
   <div class="card" id="claudecard">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Claude review</h2><span class="small" id="claudecli"></span></div>
-    <div class="small" style="margin-top:4px">Sends the findings to Claude through the connection chosen in Setup: the Claude Code CLI on your own subscription, or an Anthropic API key. Claude only recommends; nothing is deleted by it. Verdicts show on each finding. When Claude needs context it asks below, and your answers are remembered for the next audit.</div>
+    <div class="small" style="margin-top:4px">Claude only recommends; nothing is deleted by it. It sees paths and sizes, never file contents. Verdicts show on each finding, and its questions appear below.</div>
     <textarea id="q" placeholder="Optional: anything Claude should know, e.g. 'The Projects folder is my working copy; the D drive is the archive.'" style="margin-top:10px;min-height:56px"></textarea>
     <div class="actions"><button class="primary" id="btnask" onclick="askClaude()">Ask Claude</button><span class="spin" id="askspin"></span><span class="small" id="claudemsg"></span></div>
     <div id="claudeout" style="display:none">
@@ -320,7 +323,7 @@ async function poll(){
   setBusy(s.scanning, !!s.claude_busy, s.explain_busy || []);
   if (explaining && !pollT) startPolling();
   if (!explaining && EXPL_WAIT.size){ EXPL_WAIT.clear(); await loadClaude(); }
-  $('#metafree').textContent = 'Free on C: ' + fmt(s.space.free) + ' of ' + fmt(s.space.total);
+  $('#metafree').textContent = 'of ' + fmt(s.space.total);
   $('#stfree').textContent = fmt(s.space.free);
   if (!s.scanning && !s.claude_busy && !explaining && pollT){ clearInterval(pollT); pollT = null; if (WAS_SCANNING){ WAS_SCANNING = false; $('#scanmsg').textContent = 'Scan complete.'; } await loadScan(); await loadClaude(); }
   if (s.scanning) WAS_SCANNING = true;
@@ -344,8 +347,17 @@ let SENDING = false;
 // ---------- scan
 async function startScan(){ const r = await api('/api/scan', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); if (!r.ok){ $('#scanmsg').textContent = r.error; return; } $('#scanmsg').textContent = 'Scanning. This takes a few minutes on a big drive.'; startPolling(); poll(); }
 async function saveArchives(){ await api('/api/config', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); $('#scanmsg').textContent = 'Archive list saved. It is used on the next scan.'; }
+// One primary action at a time: Scan now, then Ask Claude, then the recycle button Claude's review offers.
+let HAS_REVIEW = false;
+function primaryFlow(){
+  const scan = $('#btnscan'), ask = $('#btnask');
+  scan.classList.toggle('primary', !SCAN); scan.textContent = SCAN ? 'Scan again' : 'Scan now';
+  $('#claudecard').style.display = SCAN ? '' : 'none';
+  ask.classList.toggle('primary', !!SCAN && !HAS_REVIEW); ask.textContent = HAS_REVIEW ? 'Ask Claude again' : 'Ask Claude';
+}
 async function loadScan(){
   const r = await api('/api/scan'); SCAN = r.scan;
+  primaryFlow();
   if (!SCAN){ render(); return; }
   $('#metascan').textContent = 'Last scan ' + SCAN.when.replace('T',' ') + ' · ' + SCAN.files_seen.toLocaleString() + ' files in ' + SCAN.seconds + ' s';
   $('#archives').value = (SCAN.config.archive_roots || []).join('\n');
@@ -548,7 +560,7 @@ function pick(qid, text, value, free){
 async function loadClaude(){
   const c = await api('/api/claude');
   if (c.error){ $('#claudemsg').innerHTML = '<span class="msg bad" style="white-space:pre-wrap">' + esc(c.error) + '</span>'; }
-  const l = c.last; if (!l || l.error) return;
+  const l = c.last; HAS_REVIEW = !!(l && !l.error); primaryFlow(); if (!HAS_REVIEW) return;
   $('#claudeout').style.display = '';
   $('#claudesum').innerHTML = md(l.summary);
   $('#clauderaw').textContent = l.raw || '';

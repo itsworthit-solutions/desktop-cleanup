@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Nothing leaves your PC for good without your yes</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@page{size:A4 landscape;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;background:#e9ecf0}
+body{font:14px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#16181d}
+.sheet{width:297mm;height:210mm;margin:12px auto;background:#fff;padding:12mm 14mm;display:grid;grid-template-rows:auto 1fr auto;gap:6mm;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+@media print{html,body{background:#fff}.sheet{margin:0;box-shadow:none}}
+h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
+.meta{font-size:12px;color:#5d6572}
+.meta b{color:#16181d;font-weight:600}
+.status{display:inline-block;padding:1px 8px;border-radius:99px;background:#fff4d6;color:#8a5a00;font-weight:600}
+.next{display:flex;align-items:center;gap:10px;border-top:2px solid #16181d;padding-top:4mm;font-size:15px}
+.next b{background:#2b6cf0;color:#fff;border-radius:6px;padding:3px 10px;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.notes{font-size:11px;color:#5d6572}
+.tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;padding:1px 6px;border-radius:4px;text-transform:uppercase}
+.auto{background:#e3f4ea;color:#14713c}
+.person{background:#fde8e6;color:#a42b22}
+.time{color:#2b6cf0;font-weight:700;font-size:12px}
+.mid{display:grid;grid-template-columns:1fr 62mm;gap:8mm;min-height:0}
+svg{width:100%;height:100%}
+svg text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.never{border:2px solid #c8372d;border-radius:10px;padding:10px 12px;align-self:center}
+.never h2{margin:0 0 6px;font-size:15px;color:#a42b22}
+.never ul{margin:0;padding-left:16px;font-size:12px}
+.never li{margin:3px 0}
+</style></head>
+<body><div class="sheet">
+<header>
+  <h1>Nothing leaves your PC for good without your yes</h1>
+  <div class="meta">For: <b>anyone deciding whether to trust the app</b> · Date: 2026-12-23 · Status: <span class="status">Draft</span></div>
+</header>
+
+<main class="mid">
+<svg viewBox="0 0 800 430" role="img" aria-label="Core loop: scan, findings, Claude review, person approves, recycle, space freed, then scan again">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#5d6572"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c8372d"/></marker>
+  </defs>
+  <g stroke="#5d6572" stroke-width="2" fill="none" marker-end="url(#a)">
+    <path d="M190 80 H280"/>
+    <path d="M470 80 H560"/>
+    <path d="M650 112 V178"/>
+    <path d="M560 225 H470"/>
+    <path d="M280 225 H190"/>
+    <path d="M100 192 V112"/>
+    <path d="M740 205 C 790 190, 790 105, 742 88" stroke-dasharray="5 4"/>
+  </g>
+  <!-- nodes -->
+  <g font-size="15" font-weight="700" text-anchor="middle">
+    <rect x="10" y="48" width="180" height="64" rx="10" fill="#eef4ff" stroke="#2b6cf0" stroke-width="2"/>
+    <text x="100" y="77">1  Scan</text><text x="100" y="97" font-size="11" font-weight="400" fill="#3b414b">measures only</text>
+
+    <rect x="280" y="48" width="190" height="64" rx="10" fill="#eef4ff" stroke="#2b6cf0" stroke-width="2"/>
+    <text x="375" y="77">2  Suggestions</text><text x="375" y="97" font-size="11" font-weight="400" fill="#3b414b">safe · review · info</text>
+
+    <rect x="560" y="48" width="180" height="64" rx="10" fill="#eef4ff" stroke="#2b6cf0" stroke-width="2"/>
+    <text x="650" y="77">3  Claude reviews</text><text x="650" y="97" font-size="11" font-weight="400" fill="#3b414b">verdict per item</text>
+
+    <rect x="560" y="180" width="180" height="90" rx="10" fill="#fde8e6" stroke="#c8372d" stroke-width="3"/>
+    <text x="650" y="214">4  You approve</text><text x="650" y="234" font-size="11" font-weight="400" fill="#3b414b">tick, then "Yes, recycle"</text><text x="650" y="252" font-size="11" font-weight="700" fill="#a42b22">GATE</text>
+
+    <rect x="280" y="192" width="190" height="64" rx="10" fill="#eef4ff" stroke="#2b6cf0" stroke-width="2"/>
+    <text x="375" y="221">5  Recycle</text><text x="375" y="241" font-size="11" font-weight="400" fill="#3b414b">file by file, to the bin</text>
+
+    <rect x="10" y="192" width="180" height="64" rx="10" fill="#e3f4ea" stroke="#1a8f4c" stroke-width="2"/>
+    <text x="100" y="221">6  Space freed</text><text x="100" y="241" font-size="11" font-weight="400" fill="#3b414b">logged in History</text>
+  </g>
+  <!-- question side loop label -->
+  <text x="640" y="142" text-anchor="end" font-size="11" fill="#5d6572">Claude asks → you answer</text>
+  <text x="640" y="156" text-anchor="end" font-size="11" fill="#5d6572">answers saved for next time</text>
+  <!-- empty bin branch -->
+  <path d="M375 256 V330" stroke="#c8372d" stroke-width="2" stroke-dasharray="6 4" fill="none" marker-end="url(#r)"/>
+  <rect x="270" y="332" width="210" height="62" rx="10" fill="#fff" stroke="#c8372d" stroke-width="3"/>
+  <text x="375" y="358" text-anchor="middle" font-size="14" font-weight="700">Empty Recycle Bin</text>
+  <text x="375" y="378" text-anchor="middle" font-size="11" fill="#a42b22" font-weight="700">SEPARATE YES · no undo</text>
+  <!-- call-outs -->
+  <g font-size="11" fill="#3b414b">
+    <text x="10" y="30"><tspan fill="#14713c" font-weight="700">AUTOMATIC</tspan> · <tspan fill="#2b6cf0" font-weight="700">3–5 min</tspan></text>
+    <text x="280" y="30"><tspan fill="#14713c" font-weight="700">AUTOMATIC</tspan> · ready when the scan ends</text>
+    <text x="560" y="30"><tspan fill="#14713c" font-weight="700">AUTOMATIC</tspan> · <tspan fill="#2b6cf0" font-weight="700">1–2 min</tspan> · paths only</text>
+    <text x="560" y="292"><tspan fill="#a42b22" font-weight="700">NEEDS A PERSON</tspan> · <tspan fill="#2b6cf0" font-weight="700">~5 min</tspan></text>
+    <text x="280" y="184"><tspan fill="#14713c" font-weight="700">AUTOMATIC</tspan> · live bar, Stop button</text>
+    <text x="10" y="280">Undo: restore from the Recycle Bin</text>
+    <text x="112" y="156">Loop again next month</text>
+  </g>
+</svg>
+
+<aside class="never">
+  <h2>Never touched</h2>
+  <ul>
+    <li>File contents. Claude sees paths and sizes only.</li>
+    <li>Anything you did not tick.</li>
+    <li>Files during a scan.</li>
+    <li>Program Files and other users' folders.</li>
+    <li>System settings, unless you say yes at the Windows admin prompt.</li>
+    <li>A browser's cache while the browser runs.</li>
+    <li>Page file. Shown for information only.</li>
+    <li>Files bigger than the bin can hold: refused, not deleted.</li>
+  </ul>
+</aside>
+</main>
+
+<footer>
+  <div class="notes">Claude only recommends. The app acts only on ticked items after the confirm dialog.<br>
+    Rules can hide or relabel findings for good. Locked files are skipped and listed with the reason.</div>
+  <div class="next" style="margin-top:3mm"><b>Next</b> Run one scan and read the suggestions. Nothing changes until you tick and confirm.</div>
+</footer>
+</div></body></html>
