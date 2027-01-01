@@ -98,6 +98,8 @@ def load_latest_snapshots():
     files = snapshots()
     if files:
         STATE["scan"] = jload(files[-1], None)
+        if STATE["scan"]:   # a rule made after the scan is not in the snapshot
+            scanner.apply_rules(STATE["scan"]["findings"], jload(RULES, {"rules": []}).get("rules", []))
     if len(files) > 1:
         STATE["previous"] = jload(files[-2], None)
     saved = jload(CLAUDE_LAST, None)
@@ -347,8 +349,13 @@ def recycle_findings(ids: list[str]) -> dict:
         f = by_id.get(fid)
         item_status(fid, "working")
         _rprog(item=(f or {}).get("name", fid), detail=(f or {}).get("path", ""))
-        if not f or f.get("action") != "recycle" or f.get("kind") == "bin":
-            failed.append({"id": fid, "name": f["name"] if f else fid, "path": f["path"] if f else "", "error": "not recyclable",
+        if not f or f.get("hidden"):
+            item_status(fid, "failed")
+            failed.append({"id": fid, "name": f["name"] if f else fid, "path": f["path"] if f else "", "error": "not offered",
+                           "title": "Not in the list", "hint": "A rule hides this item." if f else "This item is not in the latest scan. Reload the page and tick it again."})
+            continue
+        if f.get("action") != "recycle" or f.get("kind") == "bin":
+            failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": "not recyclable",
                            "title": "Not recyclable", "hint": "This item is a manual step or information only."})
             continue
         if f.get("kind") == "dir" and f.get("category") in CONTENT_CATEGORIES and os.path.isdir(f["path"]):
@@ -421,9 +428,12 @@ def recycle_thread(ids: list[str]):
 
 def process_running(*names: str) -> list[str]:
     try:
-        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=15).stdout.lower()
+        p = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace", timeout=15)
     except (OSError, subprocess.TimeoutExpired):
-        return []
+        return list(names)   # not known: act as if they run, so nothing is recycled under an open browser
+    if p.returncode or not p.stdout.strip():
+        return list(names)
+    out = p.stdout.lower()
     return [n for n in names if f'"{n.lower()}"' in out]
 
 
@@ -502,6 +512,9 @@ def manual_run(fid: str, op: str) -> dict:
     f = next((x for x in scan.get("findings", []) if x["id"] == fid), None)
     if not f:
         return {"ok": False, "error": "Unknown item. Run a scan."}
+    buttons = next((it["buttons"] for it in manual_items() if it["id"] == fid), [])
+    if op not in [b["op"] for b in buttons]:
+        return {"ok": False, "error": "This item has no such action."}
     if op == "open_bin":
         subprocess.Popen(["explorer", "shell:RecycleBinFolder"])
         return {"ok": True, "message": "Opened the Recycle Bin."}
@@ -534,7 +547,15 @@ def manual_run(fid: str, op: str) -> dict:
         exe = "msedge.exe" if ("msedge" in p or "microsoft\\edge" in p) else "chrome.exe"
         if process_running(exe):
             return {"ok": False, "error": f"{exe} is still running. Close every window (check the tray too) and click again."}
-        r = recycle_contents(f["path"])
+        R = STATE["recycle"]
+        with LOCK:
+            busy, R["busy"] = R["busy"], True
+        if busy:
+            return {"ok": False, "error": "A recycle run is already in progress."}
+        try:
+            r = recycle_contents(f["path"])
+        finally:
+            R["busy"] = False
         with open(UNDO, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
                                  "path": f["path"], "bytes": r["freed"], "count": r["ok"], "skipped": r["fail"], "rc": r["rc"]}) + "\n")
@@ -580,6 +601,9 @@ def run_scan_thread(config: dict):
         with LOCK:
             STATE["previous"] = STATE["scan"]
             STATE["scan"] = res
+            # the last review talks about the findings of the old scan
+            STATE["claude"].update(last=None, explain={}, api_messages=[], api_system=None)
+            jsave(CLAUDE_LAST, {"last": None, "explain": {}})
         name = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
         jsave(os.path.join(SNAPS, name), res)
         # keep the last 30 snapshots
@@ -847,11 +871,14 @@ def explain_question(qid: str, text: str, applies_to: list[str], findings: list[
 
 def explain_thread(qid: str, text: str, applies_to: list[str]):
     try:
-        scan = STATE["scan"] or {}
+        scan_at_start = STATE["scan"]
+        scan = scan_at_start or {}
         last = STATE["claude"].get("last") or {}
         res = explain_question(qid, text, applies_to, scan.get("findings", []), last.get("session_id"))
         if res.get("error") and last.get("session_id"):
             res = explain_question(qid, text, applies_to, scan.get("findings", []), None)
+        if STATE["scan"] is not scan_at_start:
+            return   # a new scan finished meanwhile: this answer is about the old one
         STATE["claude"]["explain"][qid] = res
         jsave(CLAUDE_LAST, {"last": STATE["claude"].get("last"), "explain": STATE["claude"]["explain"]})
     finally:
@@ -860,7 +887,8 @@ def explain_thread(qid: str, text: str, applies_to: list[str]):
 
 def claude_thread(question: str, answers: list[dict] | None, save_notes: bool):
     try:
-        scan = STATE["scan"] or {}
+        scan_at_start = STATE["scan"]
+        scan = scan_at_start or {}
         last = STATE["claude"].get("last") or {}
         resume = last.get("session_id") if answers else None
         if not answers:
@@ -875,6 +903,9 @@ def claude_thread(question: str, answers: list[dict] | None, save_notes: bool):
         res = ask_claude(question, scan.get("findings", []), answers, resume)
         if res.get("error") and resume:
             res = ask_claude(question, scan.get("findings", []), answers, None)   # session expired: start over
+        if STATE["scan"] is not scan_at_start:
+            STATE["claude"]["error"] = "A new scan finished while Claude was thinking. Ask again."
+            return
         STATE["claude"]["last"] = res
         STATE["claude"]["error"] = res.get("error")
         if not res.get("error"):
@@ -921,13 +952,26 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
+    def _from_here(self) -> bool:
+        """Only the app's own page and programs on this PC (which send no Origin) get an answer."""
+        port = self.server.server_address[1]
+        hosts = ["127.0.0.1", "localhost"] if port == 80 else [f"127.0.0.1:{port}", f"localhost:{port}"]
+        origin = self.headers.get("Origin")
+        if (self.headers.get("Host") or "").lower() in hosts and (origin is None or origin.lower() in [f"http://{h}" for h in hosts]):
+            return True
+        self._json({"ok": False, "error": "Open the app at http://127.0.0.1:%d/" % port}, 403)
+        return False
+
     def do_GET(self):
+        if not self._from_here():
+            return
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path == "/":
             body = PAGE.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -988,6 +1032,8 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         b = self._body()
+        if not self._from_here():
+            return
         if u.path == "/api/scan":
             if STATE["scanning"]:
                 self._json({"ok": False, "error": "A scan is already running."})
@@ -1008,11 +1054,14 @@ class H(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "nothing selected"})
                 return
             R = STATE["recycle"]
-            if R["busy"]:
+            with LOCK:
+                busy = R["busy"]
+                if not busy:
+                    R.update({"busy": True, "cancel": False, "result": None, "phase": "Starting", "item": "", "detail": "",
+                              "files_done": 0, "files_total": 0, "bytes_freed": 0, "items": []})
+            if busy:
                 self._json({"ok": False, "error": "A recycle run is already in progress."})
                 return
-            R.update({"busy": True, "cancel": False, "result": None, "phase": "Starting", "item": "", "detail": "",
-                      "files_done": 0, "files_total": 0, "bytes_freed": 0, "items": []})
             threading.Thread(target=recycle_thread, args=(ids,), daemon=True).start()
             self._json({"ok": True})
         elif u.path == "/api/recycle/stop":
