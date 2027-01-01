@@ -98,6 +98,49 @@ def file_size(path: str) -> int:
         return 0
 
 
+def is_link(path: str) -> bool:
+    """A symlink, junction or mounted folder: what is inside belongs to another place."""
+    try:
+        return os.path.islink(path) or bool(getattr(os.lstat(path), "st_reparse_tag", 0) & 0x20000000)
+    except OSError:
+        return True
+
+
+def _stop(e: OSError):
+    raise e
+
+
+def own_folders(root: str, onerror=None) -> list[tuple[str, list[str], list[str]]]:
+    """os.walk from the deepest folder up, without the links inside root."""
+    out = []
+    for dp, dn, fn in os.walk(root, onerror=onerror):
+        dn[:] = [d for d in dn if not is_link(os.path.join(dp, d))]
+        out.append((dp, dn, fn))
+    return out[::-1]
+
+
+def stamp(path: str) -> list | None:
+    """What an item looks like now: [real path, bytes, newest change, number of files].
+    None when it is gone or can't be read in full. Recycling compares this with the scan."""
+    try:
+        real = os.path.normcase(os.path.realpath(path))
+        if not os.path.isdir(path):
+            st = os.stat(path)
+            return [real, st.st_size, st.st_mtime, 1]
+        stats = [os.lstat(os.path.join(dp, f)) for dp, _, fn in own_folders(path, _stop) for f in fn]
+        return [real, sum(s.st_size for s in stats), max((s.st_mtime for s in stats), default=0), len(stats)]
+    except OSError:
+        return None
+
+
+def same_file(a: str, b: str) -> bool:
+    """One file under two names (overlapping folders, junctions, a mapped drive). In doubt: yes."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return True
+
+
 def path_size(path: str) -> int:
     return dir_size(path) if os.path.isdir(path) else file_size(path)
 
@@ -165,7 +208,8 @@ class Findings:
         self._scan = secrets.token_hex(3)   # an id from an earlier scan must never match a finding of this one
 
     def add(self, category: str, path: str, nbytes: int, reason: str, confidence: str = "review",
-            action: str = "recycle", **extra) -> dict:
+            action: str = "recycle", keeps: list[str] | None = None, **extra) -> dict:
+        """keeps: the copies that make this item redundant. They must still be there when it is recycled."""
         self._n += 1
         f = {
             "id": f"f{self._scan}-{self._n}",
@@ -179,6 +223,10 @@ class Findings:
             "action": action,
         }
         f.update(extra)
+        if action == "recycle":
+            cache = category == "Caches and temp"   # changes all the time: only the place is compared
+            f["seen"] = {p: [os.path.normcase(os.path.realpath(p))] if cache else stamp(p) for p in f.get("files") or [path]}
+            f["keeps"] = {p: stamp(p) for p in keeps or []}
         self.items.append(f)
         return f
 
@@ -274,13 +322,13 @@ def scan_downloads(F: Findings, folder: str | None = None, min_age_days: int = 6
     folder = folder or os.path.join(HOME, "Downloads")
     if not os.path.isdir(folder):
         return
-    names = set()
+    names = {}   # lower case name -> path
     try:
         entries = list(os.scandir(folder))
     except OSError:
         return
     for e in entries:
-        names.add(e.name.lower())
+        names[e.name.lower()] = e.path
     dup_re = re.compile(r"^(.*?) \((\d+)\)(\.[^.]+)?$")
     for e in entries:
         try:
@@ -294,7 +342,10 @@ def scan_downloads(F: Findings, folder: str | None = None, min_age_days: int = 6
         ext = os.path.splitext(e.name)[1].lower()
         m = dup_re.match(e.name)
         if m and (m.group(1) + (m.group(3) or "")).lower() in names:
-            F.add("Downloads", e.path, n, f"Duplicate download: '{m.group(1)}{m.group(3) or ''}' also exists here.", "safe")
+            first = names[(m.group(1) + (m.group(3) or "")).lower()]
+            same = os.path.isdir(first) == is_dir and path_size(first) == n
+            F.add("Downloads", e.path, n, f"Duplicate download: '{m.group(1)}{m.group(3) or ''}' also exists here{'' if same else ', with a different size'}.",
+                  "safe" if same else "review", keeps=[first] if same else None)
         elif ext in INSTALLER_EXT:
             conf = "safe" if age >= min_age_days else "review"
             F.add("Downloads", e.path, n, f"Installer, {age} days old. Re-downloadable.", conf)
@@ -302,10 +353,11 @@ def scan_downloads(F: Findings, folder: str | None = None, min_age_days: int = 6
             conf = "review"
             hint = ""
             base = os.path.splitext(e.name)[0].lower()
-            if base in names:
+            folder = names.get(base)
+            if folder and os.path.isdir(folder) and dir_size(folder):
                 hint = " A folder with the same name exists next to it (already extracted)."
                 conf = "safe"
-            F.add("Downloads", e.path, n, f"Archive, {age} days old.{hint}", conf)
+            F.add("Downloads", e.path, n, f"Archive, {age} days old.{hint}", conf, keeps=[folder] if hint else None)
         elif is_dir and (age >= min_age_days):
             lower = e.name.lower()
             if lower.startswith(("drive-download", "takeout-", "photos-", "archive")) or re.search(r"-\d{8}T\d{6}Z", e.name):
@@ -333,7 +385,7 @@ def scan_media(F: Findings, roots: list[str], archive_roots: list[str] | None = 
     for root in roots:
         if not os.path.isdir(root):
             continue
-        sidecar_dirs: dict[str, int] = defaultdict(int)
+        sidecar_dirs: dict[str, list[str]] = defaultdict(list)
         archived_dirs: dict[str, list] = defaultdict(list)   # dir -> [(path, bytes, archive_path)]
         for dp, dn, fn in os.walk(root):
             vids = []
@@ -341,12 +393,12 @@ def scan_media(F: Findings, roots: list[str], archive_roots: list[str] | None = 
                 p = os.path.join(dp, f)
                 ext = os.path.splitext(f)[1].lower()
                 if ext in GOPRO_SIDE_EXT:
-                    sidecar_dirs[dp] += file_size(p)
+                    sidecar_dirs[dp].append(p)
                     continue
                 if ext in VIDEO_EXT:
                     s = file_size(p)
                     vids.append((f, p, s, _mtime(p)))
-                    if archive_index and (f.lower(), s) in archive_index:
+                    if (f.lower(), s) in archive_index and not same_file(p, archive_index[(f.lower(), s)]):
                         archived_dirs[dp].append((p, s, archive_index[(f.lower(), s)]))
             # export versions: same directory, video files sharing a long prefix
             groups: dict[str, list] = defaultdict(list)
@@ -366,7 +418,7 @@ def scan_media(F: Findings, roots: list[str], archive_roots: list[str] | None = 
                 for f, p, s, mt in lst[1:]:
                     F.add("Export versions", p, s,
                           f"Older export next to newer '{newest[0]}' ({dt.datetime.fromtimestamp(newest[3]):%Y-%m-%d}).",
-                          "review", "recycle", newer=newest[1])
+                          "review", "recycle", keeps=[newest[1]], newer=newest[1])
         for d, lst in archived_dirs.items():
             tot = sum(s for _, s, _ in lst)
             if tot < min_bytes:
@@ -374,11 +426,13 @@ def scan_media(F: Findings, roots: list[str], archive_roots: list[str] | None = 
             F.add("Already archived", d, tot,
                   f"{len(lst)} video files in this folder also exist on the archive drive with the same name and size "
                   f"(e.g. {os.path.dirname(lst[0][2])}). Recycle only if this local copy is not your working copy.",
-                  "review", "recycle", kind="list", files=[p for p, _, _ in lst], archive_dir=os.path.dirname(lst[0][2]))
-        for d, s in sidecar_dirs.items():
+                  "review", "recycle", kind="list", files=[p for p, _, _ in lst],
+                  keeps=[a for _, _, a in lst], archive_dir=os.path.dirname(lst[0][2]))
+        for d, files in sidecar_dirs.items():
+            s = sum(file_size(p) for p in files)
             if s >= 5 * MB:
                 F.add("GoPro sidecars", d, s, "LRV (low-res proxy) and THM (thumbnail) files in this folder. The camera makes them; editors do not need them.",
-                      "safe", "recycle", kind="glob", glob=["*.LRV", "*.THM", "*.lrv", "*.thm"])
+                      "safe", "recycle", kind="glob", files=files)
 
 
 def scan_duplicates(F: Findings, roots: list[str], min_bytes: int = 50 * MB, progress=None) -> None:
@@ -417,8 +471,10 @@ def scan_duplicates(F: Findings, roots: list[str], min_bytes: int = 50 * MB, pro
             ps.sort(key=lambda p: _mtime(p))
             keep = ps[0]
             for p in ps[1:]:
+                if same_file(p, keep):
+                    continue
                 F.add("Duplicates", p, size, f"Same size and content sample as '{keep}'. The older copy is kept by default.",
-                      "review", "recycle", duplicate_of=keep)
+                      "review", "recycle", keeps=[keep], duplicate_of=keep)
 
 
 def scan_large_files(F: Findings, roots: list[str], min_bytes: int = 2 * GB, limit: int = 40) -> None:

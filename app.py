@@ -125,21 +125,31 @@ class SHFILEOPSTRUCTW(ctypes.Structure):
     ]
 
 
-RC_TOO_BIG = 1000   # app-defined: file larger than the Recycle Bin's limit for its drive
+RC_TOO_BIG = 1000   # app-defined: larger than the Recycle Bin's limit for its drive
+RC_NO_BIN = 1001    # app-defined: on a drive without a Recycle Bin, or the size can't be read
+RC_LEFT = 0x402
 _BIN_CAP: dict[str, int | None] = {}
 
 
-def recycle_bin_capacity(path: str) -> int | None:
-    """Max Recycle Bin size in bytes for the drive that holds path, or None when unknown."""
-    drive = os.path.splitdrive(os.path.abspath(path))[0]
-    if not drive:
-        return None
+def fixed_drive(path: str) -> str | None:
+    """Root of the fixed drive that holds path. None for network drives and USB sticks: Windows has no Recycle Bin
+    there and deletes for good."""
+    real = os.path.realpath(path)
+    buf = ctypes.create_unicode_buffer(len(real) + 4)
+    k = ctypes.windll.kernel32
+    if k.GetVolumePathNameW(real, buf, len(buf)) and k.GetDriveTypeW(buf.value) == 3:
+        return buf.value
+    return None
+
+
+def recycle_bin_capacity(drive: str) -> int | None:
+    """Max Recycle Bin size in bytes for a drive root, or None when unknown."""
     if drive in _BIN_CAP:
         return _BIN_CAP[drive]
     cap = None
     try:
         buf = ctypes.create_unicode_buffer(64)
-        if ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(drive + "\\", buf, 64):
+        if ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(drive, buf, 64):
             guid = buf.value.rstrip("\\").rsplit("\\", 1)[-1]   # Volume{...}
             guid = guid[len("Volume"):] if guid.startswith("Volume") else guid
             import winreg
@@ -161,47 +171,69 @@ def recycle_bin_capacity(path: str) -> int | None:
 MB_ = 1024 ** 2
 
 
-def too_big_for_bin(paths: list[str]) -> list[str]:
-    out = []
+def not_for_bin(paths: list[str]) -> dict[str, int]:
+    """path -> reason code, for everything Windows would delete for good instead of recycling."""
+    out = {}
     for p in paths:
-        try:
-            if os.path.isfile(p):
-                cap = recycle_bin_capacity(p)
-                if cap is not None and os.path.getsize(p) > cap:
-                    out.append(p)
-        except OSError:
-            pass
+        if not os.path.lexists(p):
+            continue
+        drive, now = fixed_drive(p), scanner.stamp(p)
+        if not drive or not now:
+            out[p] = RC_NO_BIN
+            continue
+        cap = recycle_bin_capacity(drive)
+        if cap is not None and now[1] > cap:
+            out[p] = RC_TOO_BIG
     return out
 
 
 def send_to_recycle_bin(paths: list[str]) -> int:
     """Move paths to the Recycle Bin. Returns the shell result code (0 = ok).
-    Files larger than the drive's Recycle Bin limit are never passed to the shell (Windows would delete them
-    permanently); the call recycles the rest and returns RC_TOO_BIG."""
+    Items the Recycle Bin can't take are never passed to the shell (Windows would delete them permanently);
+    the call recycles the rest and returns RC_TOO_BIG or RC_NO_BIN."""
     if not paths:
         return 0
-    big = set(too_big_for_bin(paths))
-    paths = [p for p in paths if p not in big]
+    refused = not_for_bin(paths)
+    rc_refused = max(refused.values(), default=0)
+    paths = [p for p in paths if p not in refused]
     if not paths:
-        return RC_TOO_BIG
+        return rc_refused
     op = SHFILEOPSTRUCTW()
     op.wFunc = FO_DELETE
     op.pFrom = "\0".join(paths) + "\0\0"
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
     rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
-    return rc or (RC_TOO_BIG if big else 0)
+    if rc == 0 and op.fAnyOperationsAborted:
+        rc = 0x75
+    return rc or rc_refused
 
 
 def expand_finding_paths(f: dict) -> list[str]:
-    """A 'glob' finding (GoPro sidecars) expands to the matching files inside its folder."""
-    if f.get("kind") == "glob":
-        out = []
-        for pat in f.get("glob", []):
-            out.extend(globmod.glob(os.path.join(globmod.escape(f["path"]), "**", pat), recursive=True))
-        return sorted(set(out))
-    if f.get("kind") == "list":
+    """A 'glob' (GoPro sidecars) or 'list' finding stands for the files the scan counted, nothing else."""
+    if f.get("kind") in ("glob", "list"):
         return list(f.get("files", []))
     return [f["path"]]
+
+
+NEW_SCAN = {"error": "changed since the scan", "title": "Changed since the scan",
+            "hint": "This item, or the copy that stays, is not what the scan saw. Nothing was recycled. Run a new scan."}
+LAST_COPY = {"error": "last copy", "title": "This is the copy that stays",
+             "hint": "Another item was recycled because this one exists. Run a new scan if you want to recycle it too."}
+
+
+def check_again(f: dict, paths: list[str], findings: list[dict]) -> dict | None:
+    """A scan can be days old: compare the disk with it right before recycling. Returns the problem, or None."""
+    seen, keeps = f.get("seen") or {}, f.get("keeps") or {}
+    for p in paths:
+        old = seen.get(p)
+        if not old or (scanner.stamp(p) if len(old) > 1 else [os.path.normcase(os.path.realpath(p))]) != old:
+            return NEW_SCAN
+    if any(not old or scanner.stamp(p) != old for p, old in keeps.items()):
+        return NEW_SCAN
+    needed = [s[0] for g in findings if g.get("tried") for s in (g.get("keeps") or {}).values()]
+    if any(n == seen[p][0] or n.startswith(os.path.join(seen[p][0], "")) for p in paths for n in needed):
+        return LAST_COPY
+    return None
 
 
 SHELL_ERRORS = {
@@ -213,7 +245,8 @@ SHELL_ERRORS = {
     0x78: ("Access denied", "Windows refused access to the source. Start the app as administrator, or use Disk Cleanup for system folders."),
     0x7C: ("Path rejected", "The Windows shell rejected the path (a protected or system folder, or an invalid name). Open it in Explorer and clean it by hand, or use Disk Cleanup."),
     0x81: ("Path too long", "The path is longer than Windows allows for this operation. Open it in Explorer and delete the deepest folders first."),
-    1000: ("Too big for the Recycle Bin", "The file is larger than the Recycle Bin's size limit for its drive, so Windows would delete it permanently instead of recycling it. The app skipped it. To recycle it anyway: right-click the Recycle Bin > Properties, raise the maximum size for that drive, then try again. Or delete it by hand in Explorer."),
+    1000: ("Too big for the Recycle Bin", "The file or folder is larger than the Recycle Bin's size limit for its drive, so Windows would delete it permanently instead of recycling it. The app skipped it. To recycle it anyway: right-click the Recycle Bin > Properties, raise the maximum size for that drive, then try again. Or delete it by hand in Explorer."),
+    1001: ("No Recycle Bin here", "This is on a network drive or a USB stick, or its size could not be read. Windows could delete it permanently instead of recycling it, so the app skipped it. Delete it by hand in Explorer if you are sure."),
     0x402: ("Unknown shell error", "The shell reported an unspecified error. Open the folder in Explorer and try there."),
 }
 
@@ -236,10 +269,7 @@ def is_locked(p: str) -> bool:
 
 
 def count_files(folder: str) -> int:
-    n = 0
-    for dp, dn, fn in os.walk(folder):
-        n += len(fn)
-    return n
+    return sum(len(fn) for _, _, fn in scanner.own_folders(folder))
 
 
 def recycle_contents(folder: str, progress=None) -> dict:
@@ -251,7 +281,8 @@ def recycle_contents(folder: str, progress=None) -> dict:
     freed = 0
     locked = []
     cancelled = False
-    for dp, dn, fn in os.walk(folder, topdown=False):
+    _BIN_CAP.clear()   # the limit may have been changed since the last run
+    for dp, dn, fn in scanner.own_folders(folder):
         if cancelled:
             break
         files = []
@@ -268,7 +299,7 @@ def recycle_contents(folder: str, progress=None) -> dict:
                 cancelled = True
                 break
             rc = send_to_recycle_bin([p for p, _ in chunk])
-            if rc == 0:
+            if rc == 0 and not any(os.path.lexists(p) for p, _ in chunk):
                 ok += len(chunk)
                 b = sum(s for _, s in chunk)
                 freed += b
@@ -277,14 +308,17 @@ def recycle_contents(folder: str, progress=None) -> dict:
                 continue
             # retry one by one to isolate locked files
             for p, s in chunk:
-                if not os.path.exists(p):
+                if not os.path.lexists(p):
                     ok += 1
                     freed += s
+                    if progress:
+                        progress(p, 1, s)
                     continue
-                r1 = send_to_recycle_bin([p])
+                # rc 0 and still there: the app that owns it made it again, so leave it alone
+                r1 = send_to_recycle_bin([p]) if rc else RC_LEFT
                 if progress:
                     progress(p, 1, s if r1 == 0 else 0)
-                if r1 == 0 and not os.path.exists(p):
+                if r1 == 0 and not os.path.lexists(p):
                     ok += 1
                     freed += s
                 else:
@@ -315,6 +349,7 @@ def recycle_findings(ids: list[str]) -> dict:
     done, failed, freed = [], [], 0
     partial = []
     R = STATE["recycle"]
+    _BIN_CAP.clear()   # the limit may have been changed since the last run
     # phase 1: count the work so the bar has a total
     _rprog(phase="Counting files", item="", detail="", files_done=0, files_total=0, bytes_freed=0,
            items=[{"id": i, "name": (by_id.get(i) or {}).get("name", i), "status": "waiting"} for i in ids])
@@ -342,6 +377,15 @@ def recycle_findings(ids: list[str]) -> dict:
         R["detail"] = detail
         return R["cancel"]
 
+    def refused(f, paths):
+        problem = check_again(f, paths, scan["findings"])
+        if problem:
+            item_status(f["id"], "failed")
+            failed.append({"id": f["id"], "name": f["name"], "path": f["path"], **problem})
+        else:
+            f["tried"] = True
+        return problem
+
     for fid in ids:
         if R["cancel"]:
             item_status(fid, "stopped")
@@ -359,6 +403,8 @@ def recycle_findings(ids: list[str]) -> dict:
                            "title": "Not recyclable", "hint": "This item is a manual step or information only."})
             continue
         if f.get("kind") == "dir" and f.get("category") in CONTENT_CATEGORIES and os.path.isdir(f["path"]):
+            if refused(f, [f["path"]]):
+                continue
             r = recycle_contents(f["path"], cb)
             rec = {"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
                    "path": f["path"], "bytes": r["freed"], "count": r["ok"], "skipped": r["fail"], "rc": r["rc"]}
@@ -392,20 +438,24 @@ def recycle_findings(ids: list[str]) -> dict:
             item_status(fid, "failed")
             failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": "already gone", **explain_rc(2)})
             continue
+        if refused(f, paths):
+            continue
         rc = send_to_recycle_bin(paths)
+        if rc == 0 and any(os.path.exists(p) for p in paths):
+            rc = RC_LEFT
         cb(f["path"], len(paths), f["bytes"] if rc == 0 else 0)
         rec = {"when": dt.datetime.now().isoformat(timespec="seconds"), "id": fid, "category": f["category"],
                "path": f["path"], "bytes": f["bytes"], "count": len(paths), "rc": rc}
         with open(UNDO, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec) + "\n")
-        if rc == 0 and not any(os.path.exists(p) for p in paths):
+        if rc == 0:
             f["recycled"] = rec["when"]
             freed += f["bytes"]
             done.append(fid)
             item_status(fid, "done")
         else:
             item_status(fid, "failed")
-            failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": f"shell error {rc}", **explain_rc(rc or 0x402)})
+            failed.append({"id": fid, "name": f["name"], "path": f["path"], "error": f"shell error {rc}", **explain_rc(rc)})
     if STATE["scan"]:
         files = snapshots()
         if files:
