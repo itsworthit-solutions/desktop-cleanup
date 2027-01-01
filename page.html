@@ -297,6 +297,8 @@ const $ = s => document.querySelector(s);
 const GB = 1024**3, MB = 1024**2;
 const fmt = n => n >= GB ? (n/GB).toFixed(n >= 10*GB ? 0 : 1) + ' GB' : n >= MB ? (n/MB).toFixed(0) + ' MB' : (n/1024).toFixed(0) + ' KB';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// A string argument inside an inline onclick="...": safe for any file name, also one with an apostrophe.
+const js = s => esc(JSON.stringify(String(s ?? '')));
 const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>';
 let SCAN = null, SEL = new Set(), OPEN = new Set(), FILTER = 'all', RULES = [], CLI = null, pollT = null;
 
@@ -345,7 +347,8 @@ function setBusy(scanning, claude, explainIds){
 let SENDING = false;
 
 // ---------- scan
-async function startScan(){ const r = await api('/api/scan', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); if (!r.ok){ $('#scanmsg').textContent = r.error; return; } $('#scanmsg').textContent = 'Scanning. This takes a few minutes on a big drive.'; startPolling(); poll(); }
+async function startScan(){ if (!SETUP) await loadSetup();   // else an empty box would erase the saved list
+  const r = await api('/api/scan', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); if (!r.ok){ $('#scanmsg').textContent = r.error; return; } $('#scanmsg').textContent = 'Scanning. This takes a few minutes on a big drive.'; startPolling(); poll(); }
 async function saveArchives(){ await api('/api/config', {archive_roots: $('#archives').value.split('\n').map(s => s.trim()).filter(Boolean)}); $('#scanmsg').textContent = 'Archive list saved. It is used on the next scan.'; }
 // One primary action at a time: Scan now, then Ask Claude, then the recycle button Claude's review offers.
 let HAS_REVIEW = false;
@@ -360,8 +363,7 @@ async function loadScan(){
   primaryFlow();
   if (!SCAN){ render(); return; }
   $('#metascan').textContent = 'Last scan ' + SCAN.when.replace('T',' ') + ' · ' + SCAN.files_seen.toLocaleString() + ' files in ' + SCAN.seconds + ' s';
-  $('#archives').value = (SCAN.config.archive_roots || []).join('\n');
-  SEL = new Set([...SEL].filter(id => SCAN.findings.some(f => f.id === id && !f.recycled)));
+  SEL = new Set([...SEL].filter(id => SCAN.findings.some(f => f.id === id && !f.recycled && !f.hidden)));
   render(); renderTree(); renderGrowth();
   $('#nbm').textContent = SCAN.findings.filter(f => f.action === 'command' && !f.recycled).length || '';
 }
@@ -390,7 +392,7 @@ function render(){
   box.innerHTML = names.map(c => {
     const items = cats[c].sort((a, b) => b.bytes - a.bytes);
     const tot = items.filter(f => !f.recycled).reduce((a, f) => a + f.bytes, 0);
-    const selectable = items.filter(f => f.action === 'recycle' && !f.recycled);
+    const selectable = items.filter(f => f.action === 'recycle' && !f.recycled && !f.hidden);
     const safe = selectable.filter(f => f.confidence === 'safe');
     return `<div class="card"><div class="cathead"><h2>${esc(c)}</h2><span class="tot">${items.length} · ${fmt(tot)}</span><span class="sp">
       ${safe.length ? `<button class="small" onclick="selMany('${esc(c)}','safe')">Select safe (${safe.length})</button>` : ''}
@@ -400,13 +402,13 @@ function render(){
   updateSel();
 }
 function row(f){
-  const open = OPEN.has(f.id), can = f.action === 'recycle' && !f.recycled;
+  const open = OPEN.has(f.id), can = f.action === 'recycle' && !f.recycled && !f.hidden;
   const manual = f.action === 'command';
   const VL = {delete: manual ? 'Claude: safe to clear' : 'Claude: safe to recycle', keep: 'Claude: keep', ask: 'Claude: needs your answer'};
   const cl = f.claude ? `<span class="pill ${esc(f.claude.verdict)}" title="${esc(f.claude.reason)}">${VL[f.claude.verdict] || 'Claude: ' + esc(f.claude.verdict)}</span>` : '';
   const badge = f.recycled ? '<span class="badge">recycled</span>' : f.partial ? `<span class="badge review" title="${esc(f.partial)}">partly done</span>` : manual ? '<span class="badge manual" title="The app cannot do this one. Expand the row for the instruction.">manual step</span>' : f.action === 'none' ? '<span class="badge keep">info only</span>' : `<span class="badge ${f.confidence}">${f.confidence === 'keep' ? 'info' : f.confidence}</span>`;
   const sub = manual ? '✋ ' + (f.command || 'Do this yourself') + ' — see the Manual steps tab' : f.kind === 'glob' ? 'LRV + THM files inside ' + f.path : f.kind === 'list' ? f.files.length + ' files in ' + f.path : f.path;
-  const box = can ? `<input type="checkbox" ${SEL.has(f.id) ? 'checked' : ''} onclick="event.stopPropagation(); selOne('${f.id}', this.checked)">` : `<span class="nobox" title="${manual ? 'Manual step: the app cannot tick this. See the instruction.' : f.recycled ? 'Already recycled' : 'Information only'}">${manual ? '✋' : '–'}</span>`;
+  const box = can ? `<input type="checkbox" ${SEL.has(f.id) ? 'checked' : ''} onclick="event.stopPropagation(); selOne('${f.id}', this.checked)">` : `<span class="nobox" title="${manual ? 'Manual step: the app cannot tick this. See the instruction.' : f.recycled ? 'Already recycled' : f.hidden ? 'Hidden by a rule' : 'Information only'}">${manual ? '✋' : '–'}</span>`;
   return `<div class="item ${f.recycled ? 'recycled' : ''}" id="${f.id}">
     <div class="rowhead" onclick="toggle('${f.id}', event)">
       ${box}
@@ -425,12 +427,12 @@ function body(f){
   if (f.recycled) kv.push(['Recycled', f.recycled.replace('T',' ')]);
   const files = f.kind === 'list' ? `<details style="margin-top:8px"><summary class="small">Files (${f.files.length})</summary><pre>${esc(f.files.join('\n'))}</pre></details>` : '';
   return `<div class="rowbody"><div class="kv">${kv.map(([k, v]) => `<div class="k">${k}</div><div class="v">${k === 'Do it yourself' || k === 'Claude' ? v : esc(v)}</div>`).join('')}</div>${files}
-    <div class="actions">${f.kind !== 'bin' ? `<button class="small" onclick="openPath('${esc(f.path).replace(/\\/g,'\\\\')}')">Show in Explorer</button>` : ''}
-    <button class="small" onclick="quickRule('${esc(f.path).replace(/\\/g,'\\\\')}')">Always skip this</button></div></div>`;
+    <div class="actions">${f.kind !== 'bin' ? `<button class="small" onclick="openPath(${js(f.path)})">Show in Explorer</button>` : ''}
+    <button class="small" onclick="quickRule(${js(f.path)})">Always skip this</button></div></div>`;
 }
 function toggle(id, e){ if (e.target.tagName === 'INPUT') return; OPEN.has(id) ? OPEN.delete(id) : OPEN.add(id); render(); }
 function selOne(id, on){ on ? SEL.add(id) : SEL.delete(id); updateSel(); }
-function selMany(cat, which){ SCAN.findings.filter(f => f.category === cat && visible(f) && f.action === 'recycle' && !f.recycled && (which === 'all' || f.confidence === 'safe')).forEach(f => SEL.add(f.id)); render(); }
+function selMany(cat, which){ SCAN.findings.filter(f => f.category === cat && visible(f) && f.action === 'recycle' && !f.recycled && !f.hidden && (which === 'all' || f.confidence === 'safe')).forEach(f => SEL.add(f.id)); render(); }
 function clearSel(){ SEL.clear(); render(); }
 function updateSel(){
   const items = SCAN ? SCAN.findings.filter(f => SEL.has(f.id)) : [];
@@ -476,7 +478,7 @@ async function doRecycle(){
       <div class="qt">${esc(p.name)} <span class="badge ${p.kind === 'partial' ? 'review' : ''}">${p.kind === 'partial' ? 'partly done' : esc(p.title || 'failed')}</span></div>
       ${p.kind === 'partial' ? `<div class="small">${p.ok} files recycled (${fmt(p.freed)}), ${p.fail} skipped. ${esc(p.title)}: ${esc(p.hint)}</div>` : `<div class="small">${esc(p.hint || p.error || '')}</div>`}
       ${p.locked && p.locked.length ? `<details><summary class="small">Skipped files</summary><pre>${esc(p.locked.join('\n'))}</pre></details>` : ''}
-      <div class="actions"><button class="small" onclick="openPath('${esc(p.path).replace(/\\/g,'\\\\')}')">Show in Explorer</button><button class="small" onclick="retryOne('${esc(p.id)}')">Try again</button></div></div>`).join('');
+      <div class="actions"><button class="small" onclick="openPath(${js(p.path)})">Show in Explorer</button><button class="small" onclick="retryOne(${js(p.id)})">Try again</button></div></div>`).join('');
   }
   $('#ovmsg').innerHTML = html;
   $('#ovgo').style.display = 'none'; $('#ovcancel').textContent = 'Close';
@@ -554,20 +556,21 @@ async function tellMore(qid){
 }
 function pick(qid, text, value, free){
   QA[qid] = {text, answer: value};
-  document.querySelectorAll(`[data-q="${qid}"] .opt`).forEach(o => o.classList.toggle('on', !free && o.dataset.v === value));
-  if (!free){ const inp = document.querySelector(`[data-q="${qid}"] input`); if (inp) inp.value = ''; }
+  document.querySelectorAll(`[data-q="${CSS.escape(qid)}"] .opt`).forEach(o => o.classList.toggle('on', !free && o.dataset.v === value));
+  if (!free){ const inp = document.querySelector(`[data-q="${CSS.escape(qid)}"] input`); if (inp) inp.value = ''; }
 }
 async function loadClaude(){
   const c = await api('/api/claude');
   if (c.error){ $('#claudemsg').innerHTML = '<span class="msg bad" style="white-space:pre-wrap">' + esc(c.error) + '</span>'; }
-  const l = c.last; HAS_REVIEW = !!(l && !l.error); primaryFlow(); if (!HAS_REVIEW) return;
+  const l = c.last; HAS_REVIEW = !!(l && !l.error); primaryFlow();
+  if (!HAS_REVIEW){ $('#claudeout').style.display = 'none'; return; }   // a new scan clears the old review
   $('#claudeout').style.display = '';
   $('#claudesum').innerHTML = md(l.summary);
   $('#clauderaw').textContent = l.raw || '';
   const v = Object.values(l.verdicts || {}), n = k => v.filter(x => x.verdict === k).length;
   $('#verdsum').innerHTML = `<span><b>${n('delete')}</b> safe to recycle</span><span><b>${n('keep')}</b> keep</span><span><b>${n('ask')}</b> need your answer</span>`;
   $('#claudemsg').textContent = 'Answered ' + (l.when || '').replace('T',' ');
-  const delIds = SCAN ? SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled) : [];
+  const delIds = SCAN ? SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled && !f.hidden) : [];
   const delBytes = delIds.reduce((a, f) => a + f.bytes, 0);
   const qs = l.questions || []; LASTQ = qs;
   const manual = SCAN ? SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'command').length : 0;
@@ -581,14 +584,14 @@ async function loadClaude(){
     const names = (q.applies_to || []).map(id => (SCAN && SCAN.findings.find(f => f.id === id) || {}).name).filter(Boolean);
     const cur = QA[q.id] ? QA[q.id].answer : null, isOpt = cur && (q.options || []).includes(cur);
     return `<div class="q" data-q="${esc(q.id)}"><div class="qt">${esc(q.text)}</div>${names.length ? `<div class="qa">About: ${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ' and ' + (names.length - 6) + ' more' : ''}</div>` : ''}
-      <div class="opts">${(q.options || []).map(o => `<span class="opt ${isOpt && cur === o ? 'on' : ''}" data-v="${esc(o)}" onclick="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, '${esc(o).replace(/'/g, "\\'")}', false)">${esc(o)}</span>`).join('')}
-      <input type="text" placeholder="Other…" value="${cur && !isOpt ? esc(cur) : ''}" oninput="pick('${esc(q.id)}', ${JSON.stringify(q.text).replace(/"/g, '&quot;')}, this.value, true)"></div>
-      ${EXPL[q.id] ? `<div class="exp md">${md(EXPL[q.id])}</div>` : `<div class="more"><button class="small" onclick="tellMore('${esc(q.id)}')">Tell me more about these files</button><span class="spin"></span></div>`}</div>`;
+      <div class="opts">${(q.options || []).map(o => `<span class="opt ${isOpt && cur === o ? 'on' : ''}" data-v="${esc(o)}" onclick="pick(${js(q.id)}, ${js(q.text)}, ${js(o)}, false)">${esc(o)}</span>`).join('')}
+      <input type="text" placeholder="Other…" value="${cur && !isOpt ? esc(cur) : ''}" oninput="pick(${js(q.id)}, ${js(q.text)}, this.value, true)"></div>
+      ${EXPL[q.id] ? `<div class="exp md">${md(EXPL[q.id])}</div>` : `<div class="more"><button class="small" onclick="tellMore(${js(q.id)})">Tell me more about these files</button><span class="spin"></span></div>`}</div>`;
   }).join('');
   const st = await api('/api/status'); setBusy(st.scanning, !!st.claude_busy, st.explain_busy || []);
 }
 let LASTQ = [];
-function selClaude(){ SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled).forEach(f => SEL.add(f.id)); render(); }
+function selClaude(){ SCAN.findings.filter(f => f.claude && f.claude.verdict === 'delete' && f.action === 'recycle' && !f.recycled && !f.hidden).forEach(f => SEL.add(f.id)); render(); }
 
 // ---------- manual steps
 async function loadManual(){
@@ -600,7 +603,7 @@ async function loadManual(){
     <div style="margin-top:8px;font-size:.92rem">${esc(it.reason)}</div>
     ${it.state ? `<div class="hint">${esc(it.state)}</div>` : ''}
     <div class="actions">${it.buttons.map(b => `<button class="${b.danger ? 'dangerfill' : b.primary ? 'primary' : ''} small" ${b.disabled ? 'disabled' : ''} onclick="manualRun('${esc(it.id)}','${esc(b.op)}', ${b.confirm ? JSON.stringify(b.confirm).replace(/"/g, '&quot;') : 'null'})">${esc(b.label)}</button>`).join('')}
-      <button class="small" onclick="openPath('${esc(it.path).replace(/\\/g,'\\\\')}')">Show in Explorer</button><span class="spin"></span></div>
+      <button class="small" onclick="openPath(${js(it.path)})">Show in Explorer</button><span class="spin"></span></div>
     <div class="small msgline" style="margin-top:6px"></div></div>`).join('') : '<div class="empty">No manual steps left.</div>';
 }
 async function manualRun(id, op, confirmText){
@@ -644,6 +647,7 @@ async function loadSetup(){
   $('#sustatus').innerHTML = st.ready ? '<span class="msg ok">Connected: ' + (st.mode === 'api' ? 'Anthropic API, model ' + esc(st.model) : 'Claude Code CLI') + '</span>' : '<span class="msg bad">Not connected.</span> ' + esc(st.hint || '');
   $('#sumedia').value = (c.media_roots || []).join('\n'); $('#sudup').value = (c.duplicate_roots || []).join('\n');
   $('#suarch').value = (c.archive_roots || []).join('\n'); $('#suage').value = c.downloads_min_age_days ?? 60;
+  $('#archives').value = (c.archive_roots || []).join('\n');
   $('#suprompt').textContent = SETUP.prompt || 'SETUP_WITH_CLAUDE.md is missing next to app.py.'; $('#sudata').textContent = SETUP.data_dir || '';
   $('#nbs').textContent = st.ready ? '' : '!'; modeUI(); return SETUP;
 }

@@ -15,7 +15,7 @@ import hashlib
 import json
 import os
 import re
-import stat
+import secrets
 import sys
 import time
 from collections import defaultdict
@@ -162,12 +162,13 @@ class Findings:
     def __init__(self):
         self.items: list[dict] = []
         self._n = 0
+        self._scan = secrets.token_hex(3)   # an id from an earlier scan must never match a finding of this one
 
     def add(self, category: str, path: str, nbytes: int, reason: str, confidence: str = "review",
             action: str = "recycle", **extra) -> dict:
         self._n += 1
         f = {
-            "id": f"f{self._n}",
+            "id": f"f{self._scan}-{self._n}",
             "category": category,
             "path": path,
             "name": os.path.basename(path.rstrip("\\/")) or path,
